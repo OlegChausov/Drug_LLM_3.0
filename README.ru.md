@@ -174,8 +174,8 @@ flowchart TD
 ### 1. Клонировать репозиторий
 
 ```bash
-git clone https://github.com/OlegChausov/Drug_LLM_2.0.git
-cd Drug_LLM_2.0
+git clone https://github.com/OlegChausov/Drug_LLM_3.0.git
+cd Drug_LLM_3.0
 ```
 
 ### 2. Создать `.env`
