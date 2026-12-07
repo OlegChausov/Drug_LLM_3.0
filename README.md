@@ -117,6 +117,7 @@ description is in [`New circuit langgraph.md`](New%20circuit%20langgraph.md).
 | Standalone chat | `http://127.0.0.1:8000/ui_lg` | full-page chat with dialogue memory |
 | Widget | `http://127.0.0.1:8000/widget` | compact embeddable version |
 | WebSocket | `ws://127.0.0.1:8000/ws_lg` | text protocol used by both UIs |
+| MCP | `http://127.0.0.1:8000/mcp` | tools for MCP clients (Zoo Code, Roo Code, …) |
 
 ### Embed the widget
 
@@ -127,6 +128,45 @@ description is in [`New circuit langgraph.md`](New%20circuit%20langgraph.md).
                border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.15);">
 </iframe>
 ```
+
+### MCP server
+
+The MCP server is mounted into the same FastAPI process at `/mcp`
+(Streamable HTTP), so it shares the embedding model and the LLM slots with the
+chat. Two tools are exposed:
+
+- `rag_search` — the same context that would be sent to the LLM, but as ready
+  text: numbered instruction chunks with document and section names. If the
+  question has no entities, it returns a single sentence saying that nothing
+  was found.
+- `ask_assistant` — a full pipeline answer: RAG, graph, optional web search or
+  a refusal. The reply may be mixed.
+
+Both tools return plain text only, without JSON or metadata. Zoo Code project
+rules (`.roo/rules/10-drug-llm.md`) and the `/drug`, `/sources` commands help
+the client pick the right tool automatically.
+
+Project-level Zoo Code / Roo Code config (`.roo/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "drug-llm": {
+      "type": "streamable-http",
+      "url": "http://127.0.0.1:8000/mcp",
+      "alwaysAllow": ["rag_search", "ask_assistant"],
+      "timeout": 3600
+    }
+  }
+}
+```
+
+The timeout is raised because a CPU model may answer for minutes. Set
+`MCP_API_KEY` in `.env` to require the `X-API-Key` header; leave it empty for
+local development.
+
+MCP runs in stateless mode: the server keeps no sessions, so an application
+restart or a stale `Mcp-Session-Id` no longer causes `Session not found`.
 
 ---
 
@@ -386,6 +426,9 @@ LLM_app/
     graph.py           # LangGraph nodes and routes
     turn.py            # run_turn: graph + commit + reply
     message.py         # Chunk / UserMessage / AssistantMessage
+  mcp_server/
+    server.py          # MCP app, /mcp mount, API-key check
+    tools.py           # rag_search, ask_assistant
 static/                # CSS, JS, logo
 assets/images/         # screenshots and the architecture image
 Dockerfile

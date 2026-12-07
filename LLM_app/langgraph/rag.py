@@ -98,7 +98,14 @@ QDRANT_TIMEOUT = float(os.getenv("QDRANT_TIMEOUT", "120"))
 
 NEO4J_URI = os.getenv("NEO4J_URI", "bolt://localhost:7687")
 NEO4J_USER = os.getenv("NEO4J_USER", "neo4j")
-NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "neo4j_for_drugs")
+# Пароль — только из .env: в репозитории его нет. .strip() убирает \r,
+# который попадает в значение, если .env сохранён с переводами строк CRLF.
+NEO4J_PASSWORD = os.getenv("NEO4J_PASSWORD", "").strip()
+if not NEO4J_PASSWORD:
+    raise RuntimeError(
+        "NEO4J_PASSWORD не задан: укажите пароль Neo4j в .env "
+        "(минимум 8 символов)"
+    )
 
 EMBED_MODEL_NAME = os.getenv("EMBED_MODEL_NAME", "intfloat/multilingual-e5-large")
 

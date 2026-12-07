@@ -26,3 +26,6 @@ langgraph>=1.0
 
 #Tavily
 tavily-python
+
+# MCP (Streamable HTTP, смонтирован в FastAPI)
+mcp>=2,<3
