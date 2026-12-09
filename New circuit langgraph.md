@@ -34,10 +34,10 @@ flowchart TD
     N1["#1 Extract NERS · rag.py<br/>extract_query(question)"]
     N2["#2 Retrieve · rag.py<br/>retrieve(question, entities, types)"]
     N3["#3 Dialog Stash · context.py<br/>put_question(msg) + context(3)"]
-    N4["#4 Generate · generate.py<br/>generate(snapshot)"]
+    N4["#4 Get answer · generate.py<br/>generate(snapshot)"]
     N5["#5 Grade · grader.py<br/>grade(snapshot, draft.text) → Verdict<br/>ok | incomplete | hallucination + missing"]
     N7["#7 Web search · web_search.py<br/>search_web(missing) → web_context"]
-    N9["#9 Generate web · generate.py<br/>generate_web(snapshot, web_context, draft.text)"]
+    N9["#9 Get answer (web) · generate.py<br/>generate_web(snapshot, web_context, draft.text)"]
 
     E1(["END · answered<br/>answer = draft"])
     E2(["END · unverified<br/>answer = draft + flag"])

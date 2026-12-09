@@ -53,7 +53,7 @@
           <mxGeometry x="310" y="280" width="240" height="76" as="geometry" />
         </mxCell>
 
-        <mxCell id="n4" value="&lt;b&gt;#4 Generate · generate.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;generate(snapshot)&lt;br&gt;→ draft (в #3 не пишется)&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+        <mxCell id="n4" value="&lt;b&gt;#4 Get answer · generate.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;generate(snapshot)&lt;br&gt;→ draft (в #3 не пишется)&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
           <mxGeometry x="310" y="390" width="240" height="66" as="geometry" />
         </mxCell>
 
@@ -61,11 +61,11 @@
           <mxGeometry x="310" y="490" width="240" height="90" as="geometry" />
         </mxCell>
 
-        <mxCell id="n7" value="&lt;b&gt;#7 Web search · web_search.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;in: missing + question&lt;br&gt;search_web(missing)&lt;br&gt;format_web_for_llm → web_context&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+        <mxCell id="n7" value="&lt;b&gt;#7 Web search · web_search.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;in: missing + question + entities&lt;br&gt;search_web(missing)&lt;br&gt;format_web_for_llm → web_context&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
           <mxGeometry x="310" y="612" width="240" height="66" as="geometry" />
         </mxCell>
 
-        <mxCell id="n9" value="&lt;b&gt;#9 Generate web · generate.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;generate_web(snapshot, web_context, draft)&lt;br&gt;→ answer, outcome = answered&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+        <mxCell id="n9" value="&lt;b&gt;#9 Get answer (web) · generate.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;generate_web(snapshot, web_context, draft)&lt;br&gt;→ answer, outcome = answered&lt;/font&gt;" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
           <mxGeometry x="310" y="712" width="240" height="66" as="geometry" />
         </mxCell>
 

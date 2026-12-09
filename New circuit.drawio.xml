@@ -7,10 +7,10 @@
         <mxCell id="start" parent="1" style="rounded=1;arcSize=50;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontStyle=1;fontSize=10;" value="START" vertex="1">
           <mxGeometry height="32" width="60" x="340" y="35" as="geometry" />
         </mxCell>
-        <mxCell id="BpKG77RV4ucIvc91sapu-1" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="&lt;b&gt;#0 Get Question · intake.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;QuestionIntake · next_question()&lt;br&gt;queue: реплики + склейка 0,5 с&lt;br&gt;in: WebSocket · out: Question&lt;/font&gt;" vertex="1">
+        <mxCell id="BpKG77RV4ucIvc91sapu-1" parent="1" style="rounded=0;whiteSpace=wrap;html=1;" value="&lt;b&gt;#0 Get Question with 0,5 sec gathering · intake.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;QuestionIntake · next_question()&lt;br&gt;queue: реплики + склейка 0,5 с&lt;br&gt;in: WebSocket · out: Question&lt;/font&gt;" vertex="1">
           <mxGeometry height="65" width="300" x="230" y="95" as="geometry" />
         </mxCell>
-        <mxCell id="BpKG77RV4ucIvc91sapu-2" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;#1 Extract NERS &amp;amp; RELS · rag.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;extract_query(question)&lt;br&gt;out: entities, relation_types&lt;br&gt;пусто → #2 пропущен&lt;/font&gt;" vertex="1">
+        <mxCell id="BpKG77RV4ucIvc91sapu-2" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;#1 Extract NERS and RELATIONS · rag.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;extract_query(question)&lt;br&gt;out: entities, relation_types&lt;br&gt;пусто → #2 пропущен&lt;/font&gt;" vertex="1">
           <mxGeometry height="65" width="300" x="230" y="185" as="geometry" />
         </mxCell>
         <mxCell id="BpKG77RV4ucIvc91sapu-3" edge="1" parent="1" source="BpKG77RV4ucIvc91sapu-1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;defaultLabelBackgroundColor=page;labelPadding=0 4;" target="BpKG77RV4ucIvc91sapu-2" value="1 uncommitted question">
@@ -18,7 +18,7 @@
             <mxPoint x="0" y="0" as="offset" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="BpKG77RV4ucIvc91sapu-4" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;#2 Retrieve · rag.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;retrieve(question, entities, types)&lt;br&gt;Qdrant + Neo4j → chunks&lt;/font&gt;" vertex="1">
+        <mxCell id="BpKG77RV4ucIvc91sapu-4" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;#2 Retrieve — rag.py · retrieve()&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;In: question + entities + relation_types&lt;br&gt;Out: chunks (Qdrant + Neo4j)&lt;/font&gt;" vertex="1">
           <mxGeometry height="52" width="250" x="320" y="265" as="geometry" />
         </mxCell>
         <mxCell id="BpKG77RV4ucIvc91sapu-5" edge="1" parent="1" source="BpKG77RV4ucIvc91sapu-2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.75;exitY=1;exitDx=0;exitDy=0;entryX=0.54;entryY=0;entryDx=0;entryDy=0;defaultLabelBackgroundColor=page;labelPadding=0 4;" target="BpKG77RV4ucIvc91sapu-4" value="Yes NERS or NERS and RELS">
@@ -26,7 +26,7 @@
             <mxPoint x="0" y="0" as="offset" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="BpKG77RV4ucIvc91sapu-7" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;#3 Dialog Stash · graph.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;узел stash()&lt;br&gt;put_question(question) → turn&lt;br&gt;context(3) → snapshot (frozen)&lt;br&gt;in: question + chunks + entities&lt;br&gt;out: snapshot (frozen)&lt;/font&gt;" vertex="1">
+        <mxCell id="BpKG77RV4ucIvc91sapu-7" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;#3 Dialog Stash — graph.py · stash()&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;узел stash()&lt;br&gt;put_question(question) → turn&lt;br&gt;context(3) → snapshot (frozen)&lt;br&gt;in: question + chunks + entities&lt;br&gt;out: snapshot (frozen)&lt;/font&gt;" vertex="1">
           <mxGeometry height="100" width="271" x="230" y="345" as="geometry" />
         </mxCell>
         <mxCell id="BpKG77RV4ucIvc91sapu-45" parent="1" style="rounded=0;whiteSpace=wrap;html=1;dashed=1;fillColor=#fff2cc;fillStyle=hatch;strokeColor=#666666;" value="&lt;b&gt;#3 Context · context.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;журнал, НЕ узел графа&lt;br&gt;queue: вся стенограмма сессии&lt;br&gt;context: 3 хода = 3 вопроса + до 3 ответов + чанки&lt;br&gt;методы: enqueue / put_question / commit / context(3)&lt;br&gt;commit: reply / hallucinated / None&lt;/font&gt;" vertex="1">
@@ -47,7 +47,7 @@
             <mxPoint x="0" y="0" as="offset" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="BpKG77RV4ucIvc91sapu-11" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;#4 Generate · generate.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;generate(snapshot)&lt;br&gt;in: вопрос + история 3 хода + чанки&lt;br&gt;out: draft (в Context не пишется)&lt;/font&gt;" vertex="1">
+        <mxCell id="BpKG77RV4ucIvc91sapu-11" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;#4 Get answer · generate.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;generate(snapshot)&lt;br&gt;in: snapshot (вопрос + история 3 хода + чанки)&lt;br&gt;out: draft (в Context не пишется)&lt;/font&gt;" vertex="1">
           <mxGeometry height="70" width="271" x="580" y="345" as="geometry" />
         </mxCell>
         <mxCell id="BpKG77RV4ucIvc91sapu-12" edge="1" parent="1" source="BpKG77RV4ucIvc91sapu-7" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.15;exitDx=0;exitDy=0;entryX=0.535;entryY=0;entryDx=0;entryDy=0;defaultLabelBackgroundColor=page;labelPadding=0 4;" target="BpKG77RV4ucIvc91sapu-11" value="get context (3qw, 2an)">
@@ -97,7 +97,7 @@
             </mxGeometry>
           </mxCell>
         </mxCell>
-        <mxCell id="BpKG77RV4ucIvc91sapu-22" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;#5 Grade · grader.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;grade(snapshot, draft) → Verdict&lt;br&gt;один промпт, три исхода&lt;br&gt;in: snapshot (вопрос + чанки) + draft&lt;br&gt;факты о препаратах — только из чанков #4&lt;br&gt;out: verdict = ok / incomplete / hallucination&lt;br&gt;+ missing — что искать в вебе (Tavily)&lt;/font&gt;" vertex="1">
+        <mxCell id="BpKG77RV4ucIvc91sapu-22" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;#5 LLM Grader · grader.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;grade(snapshot, draft) → Verdict&lt;br&gt;один промпт, три исхода&lt;br&gt;in: snapshot (вопрос + чанки) + draft&lt;br&gt;факты — только из чанков #2 (контекст #4)&lt;br&gt;out: verdict = ok / incomplete / hallucination&lt;br&gt;+ missing — строка запроса для Tavily (только при incomplete)&lt;/font&gt;" vertex="1">
           <mxGeometry height="115" width="271" x="580" y="445" as="geometry" />
         </mxCell>
         <mxCell id="BpKG77RV4ucIvc91sapu-23" edge="1" parent="1" source="BpKG77RV4ucIvc91sapu-11" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;defaultLabelBackgroundColor=page;labelPadding=0 4;" target="BpKG77RV4ucIvc91sapu-22" value="draft (в Context не пишется)">
@@ -124,7 +124,7 @@
             </mxGeometry>
           </mxCell>
         </mxCell>
-        <mxCell id="BpKG77RV4ucIvc91sapu-28" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;#7 Web search · web_search.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;missing goes Tavily&lt;br&gt;in: missing + question + entities&lt;br&gt;search_web(missing) → results&lt;br&gt;format_web_for_llm → web_context&lt;br&gt;out: web_context | пусто (→ #8)&lt;/font&gt;" vertex="1">
+        <mxCell id="BpKG77RV4ucIvc91sapu-28" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;#7 Web search — web_search.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;missing → Tavily&lt;br&gt;in: missing + question + entities&lt;br&gt;search_web(missing) → results&lt;br&gt;format_web_for_llm → web_context&lt;br&gt;out: web_context | пусто → #8&lt;/font&gt;" vertex="1">
           <mxGeometry height="95" width="230" x="300" y="610" as="geometry" />
         </mxCell>
         <mxCell id="BpKG77RV4ucIvc91sapu-29" edge="1" parent="1" source="BpKG77RV4ucIvc91sapu-33" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;defaultLabelBackgroundColor=page;labelPadding=0 4;" target="BpKG77RV4ucIvc91sapu-24" value="Answer">
@@ -141,7 +141,7 @@
             </mxGeometry>
           </mxCell>
         </mxCell>
-        <mxCell id="BpKG77RV4ucIvc91sapu-33" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;#9 Generate web · generate.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;generate_web(snapshot,&lt;br&gt;web_context, draft)&lt;br&gt;in: тот же snapshot + draft + web_context&lt;br&gt;out: Answer, outcome = answered&lt;/font&gt;" vertex="1">
+        <mxCell id="BpKG77RV4ucIvc91sapu-33" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;#9 Get answer (web) — generate.py · generate_web()&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;in: тот же snapshot + draft + web_context&lt;br&gt;out: Answer, outcome = answered&lt;/font&gt;" vertex="1">
           <mxGeometry height="100" width="200" x="10" y="620" as="geometry" />
         </mxCell>
         <mxCell id="BpKG77RV4ucIvc91sapu-34" edge="1" parent="1" source="BpKG77RV4ucIvc91sapu-28" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;defaultLabelBackgroundColor=page;labelPadding=0 4;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.685;entryY=0;entryDx=0;entryDy=0;" target="BpKG77RV4ucIvc91sapu-33" value="web_context, draft">

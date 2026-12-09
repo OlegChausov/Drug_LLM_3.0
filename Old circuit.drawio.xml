@@ -1,6 +1,6 @@
 <mxfile host="app.diagrams.net">
   <diagram name="Страница-1" id="YayJWFt5deFf1ShYb5cX">
-    <mxGraphModel dx="1704" dy="905" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
+    <mxGraphModel dx="1178" dy="626" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="827" pageHeight="1169" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
@@ -15,8 +15,8 @@
             <mxPoint as="offset" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="BpKG77RV4ucIvc91sapu-4" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="#2 Rag.py Enrich question with rag context" vertex="1">
-          <mxGeometry height="30" width="210" x="300" y="140" as="geometry" />
+        <mxCell id="BpKG77RV4ucIvc91sapu-4" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;div&gt;#2 Retrieve — rag.py · retrieve()&lt;/div&gt;&lt;div&gt;In: question + entities + relation_types&lt;/div&gt;&lt;div&gt;Out: chunks (Qdrant + Neo4j)&lt;/div&gt;" vertex="1">
+          <mxGeometry height="40" width="210" x="300" y="130" as="geometry" />
         </mxCell>
         <mxCell id="BpKG77RV4ucIvc91sapu-5" edge="1" parent="1" source="BpKG77RV4ucIvc91sapu-2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.75;exitY=1;exitDx=0;exitDy=0;entryX=0.664;entryY=0.018;entryDx=0;entryDy=0;entryPerimeter=0;defaultLabelBackgroundColor=page;labelPadding=0 4;" target="BpKG77RV4ucIvc91sapu-4">
           <mxGeometry relative="1" x="0.0209" as="geometry" />
@@ -122,7 +122,7 @@
             <mxPoint x="-16" y="12" as="offset" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="BpKG77RV4ucIvc91sapu-22" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="#5 LLM Grader — один промпт, три исхода&lt;br&gt;факты о препаратах — только из чанков #4&lt;div&gt;in: question + chunks + draft&lt;/div&gt;&lt;div&gt;out: verdict = ok / incomplete / hallucination&lt;/div&gt;&lt;div&gt;+ missing&lt;br&gt;&lt;/div&gt;" vertex="1">
+        <mxCell id="BpKG77RV4ucIvc91sapu-22" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;div&gt;&lt;div&gt;#5 LLM Grader — один промпт, три исхода&lt;/div&gt;&lt;div&gt;факты — только из чанков #2 (контекст #4)&lt;/div&gt;&lt;div&gt;in: snapshot (вопрос + чанки) + draft&lt;/div&gt;&lt;div&gt;out: verdict = ok / incomplete / hallucination&lt;/div&gt;&lt;div&gt;+ missing — строка запроса для Tavily (только при incomplete)&lt;/div&gt;&lt;/div&gt;" vertex="1">
           <mxGeometry height="190" width="290" x="530" y="410" as="geometry" />
         </mxCell>
         <mxCell id="BpKG77RV4ucIvc91sapu-23" edge="1" parent="1" source="BpKG77RV4ucIvc91sapu-11" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;entryX=0.524;entryY=-0.001;entryDx=0;entryDy=0;entryPerimeter=0;defaultLabelBackgroundColor=page;labelPadding=0 4;" target="BpKG77RV4ucIvc91sapu-22" value="draft (в Context не пишется)">
@@ -152,7 +152,7 @@
             <mxPoint x="10" as="offset" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="BpKG77RV4ucIvc91sapu-28" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;br&gt;#7 web-search&lt;div&gt;&lt;br&gt;&lt;/div&gt;&lt;div&gt;missing Tavily goes Tavily&lt;div&gt;&lt;br&gt;&lt;div&gt;in: missing&lt;/div&gt;&lt;div&gt;out: search_result&lt;/div&gt;&lt;/div&gt;&lt;/div&gt;" vertex="1">
+        <mxCell id="BpKG77RV4ucIvc91sapu-28" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;div&gt;#7 Web search — web_search.py&lt;/div&gt;&lt;div&gt;missing → Tavily&lt;/div&gt;&lt;div&gt;in: missing + question + entities&lt;/div&gt;&lt;div&gt;search_web(missing) → results&lt;/div&gt;&lt;div&gt;format_web_for_llm → web_context&lt;/div&gt;&lt;div&gt;out: web_context | пусто → #8&lt;/div&gt;" vertex="1">
           <mxGeometry height="220" width="250" x="310" y="610" as="geometry" />
         </mxCell>
         <mxCell id="BpKG77RV4ucIvc91sapu-29" edge="1" parent="1" source="BpKG77RV4ucIvc91sapu-33" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;defaultLabelBackgroundColor=page;labelPadding=0 4;" target="BpKG77RV4ucIvc91sapu-24">
@@ -180,10 +180,10 @@
             <mxPoint y="-1" as="offset" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="BpKG77RV4ucIvc91sapu-33" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="#9 Get answer&lt;br&gt;In: тот же Context + draft + search_result&lt;div&gt;Out: Answer&lt;/div&gt;" vertex="1">
-          <mxGeometry height="75" width="180" x="10" y="410" as="geometry" />
+        <mxCell id="BpKG77RV4ucIvc91sapu-33" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;div&gt;#9 Get answer (web) — generate.py · generate_web()&lt;/div&gt;&lt;div&gt;In: тот же snapshot + draft + web_context&lt;/div&gt;&lt;div&gt;Out: Answer, outcome = answered&lt;/div&gt;" vertex="1">
+          <mxGeometry height="95" width="180" x="10" y="410" as="geometry" />
         </mxCell>
-        <mxCell id="BpKG77RV4ucIvc91sapu-34" edge="1" parent="1" source="BpKG77RV4ucIvc91sapu-28" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;defaultLabelBackgroundColor=page;labelPadding=0 4;exitX=0.376;exitY=1.003;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.553;entryY=1.004;entryDx=0;entryDy=0;entryPerimeter=0;" target="BpKG77RV4ucIvc91sapu-33" value="&lt;span style=&quot;font-size: 12px; text-wrap: wrap;&quot;&gt;search_result&lt;/span&gt;, draft">
+        <mxCell id="BpKG77RV4ucIvc91sapu-34" edge="1" parent="1" source="BpKG77RV4ucIvc91sapu-28" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;defaultLabelBackgroundColor=page;labelPadding=0 4;exitX=0.376;exitY=1.003;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.553;entryY=1.004;entryDx=0;entryDy=0;entryPerimeter=0;" target="BpKG77RV4ucIvc91sapu-33" value="&lt;span style=&quot;font-size: 12px; text-wrap: wrap;&quot;&gt;web_context&lt;/span&gt;, draft">
           <mxGeometry relative="1" x="0.8593" y="4" as="geometry">
             <mxPoint as="offset" />
             <Array as="points">
