@@ -35,9 +35,9 @@ flowchart TD
     N2["#2 Retrieve · rag.py<br/>retrieve(question, entities, types)"]
     N3["#3 Dialog Stash · context.py<br/>put_question(msg) + context(3)"]
     N4["#4 Generate · generate.py<br/>generate(snapshot)"]
-    N5["#5 Grade · grader.py<br/>grade(snapshot, draft.text)"]
-    N7["#7 Web search · web_search.py<br/>search_web(query) → web_context"]
-    N9["#9 Generate web · generate.py<br/>generate_web(snapshot, web, draft.text)"]
+    N5["#5 Grade · grader.py<br/>grade(snapshot, draft.text) → Verdict<br/>ok | incomplete | hallucination + missing"]
+    N7["#7 Web search · web_search.py<br/>search_web(missing) → web_context"]
+    N9["#9 Generate web · generate.py<br/>generate_web(snapshot, web_context, draft.text)"]
 
     E1(["END · answered<br/>answer = draft"])
     E2(["END · unverified<br/>answer = draft + flag"])
@@ -63,6 +63,19 @@ flowchart TD
 в граф не входят: это вход и выход. Оркестратор собран в `graph.py`,
 ход целиком — в `turn.py`, константы #6/#8 — в `stream.py`.
 
+### Вердикт и `missing`
+
+`#5` — единственное место, где решается судьба хода. `Verdict` содержит
+три поля: `verdict` (`ok` / `incomplete` / `hallucination`), `reason` и
+`missing`. `missing` заполняется только при `incomplete` и означает
+**строку запроса для Tavily**: чего не хватило черновику, сформулированное
+как поисковый запрос (3–7 слов, по-русски). При `ok` и `hallucination`
+поле пустое.
+
+`#7` получает `missing` и формирует запрос в веб. Если веб ничего не дал,
+итоговый `web_context` пуст, и срабатывает `#8`; маршрут графа при этом
+не меняется — `#9` просто не получает источников.
+
 ## Узлы
 
 Узел графа — тонкий адаптер: прочитать поля состояния, вызвать функцию блока,
@@ -74,8 +87,8 @@ flowchart TD
 | `retrieve` | #2 | `rag.py` · `retrieve` | `question`, `entities`, `relation_types` | `chunks` |
 | `stash` | #3 | `context.py` · `put_question`, `context(3)` | `question`, `chunks`, `entities`, `relation_types` | `message`, `turn`, `snapshot` |
 | `generate` | #4 | `generate.py` · `generate` | `snapshot` | `draft: AssistantMessage` |
-| `grade` | #5 | `grader.py` · `grade` | `snapshot`, `draft.text` | `verdict`; при `ok` / `hallucination` — `answer`, `outcome` |
-| `web_search` | #7 | `web_search.py` · `search_web`, `format_web_for_llm` | `verdict.search_query`, `question` | `web_context`; при пустом результате — `answer=None`, `outcome=failed` |
+| `grade` | #5 | `grader.py` · `grade` | `snapshot`, `draft.text` | `verdict` (`verdict`, `reason`, `missing`); при `ok` / `hallucination` — `answer`, `outcome` |
+| `web_search` | #7 | `web_search.py` · `search_web`, `format_web_for_llm` | `verdict.missing`, `question`, `entities` | `web_context`; при пустом результате — `answer=None`, `outcome=failed` |
 | `generate_web` | #9 | `generate.py` · `generate_web` | `snapshot`, `web_context`, `draft.text` | `answer`, `outcome=answered` |
 
 Пример узла — `#5` возвращает данные и **не** решает, куда идти:
@@ -298,3 +311,19 @@ WebSocket. `#0` и `Context` — по одному объекту на соке�
    которого пользователь не видел.
 4. **`#9` не перечитывает журнал**: он получает тот же снимок, что `#4`,
    плюс `web_context` и черновик.
+
+## MCP-сервер
+
+MCP-сервер живёт **рядом** с графом, а не внутри него: `LLM_app/mcp_server/`
+монтируется в FastAPI как `/mcp` (streamable HTTP, `stateless_http=True`).
+Клиенты — десктопные агенты (Claude Desktop, Cursor, Zoo Code), а не
+веб-приложение.
+
+| Инструмент | Что делает | Соответствие схеме |
+| --- | --- | --- |
+| `rag_search` | поиск чанков по вопросу | `#1` + `#2` → `chunks` |
+| `ask_assistant` | полный ответ ассистента | `#0` … `#10` → `answer` |
+
+Граф про MCP ничего не знает: `ask_assistant` вызывает тот же `run_turn`,
+что и WebSocket, поэтому ответы совпадают. Стриминг в MCP не используется —
+инструмент возвращает готовый текст.

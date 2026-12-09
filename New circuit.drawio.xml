@@ -97,7 +97,7 @@
             </mxGeometry>
           </mxCell>
         </mxCell>
-        <mxCell id="BpKG77RV4ucIvc91sapu-22" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;#5 Grade · grader.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;grade(snapshot, draft) → Verdict&lt;br&gt;один промпт, три исхода&lt;br&gt;in: snapshot (вопрос + чанки) + draft&lt;br&gt;факты о препаратах — только из чанков #4&lt;br&gt;out: verdict = ok / incomplete / hallucination&lt;br&gt;+ query — что искать в вебе&lt;/font&gt;" vertex="1">
+        <mxCell id="BpKG77RV4ucIvc91sapu-22" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;#5 Grade · grader.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;grade(snapshot, draft) → Verdict&lt;br&gt;один промпт, три исхода&lt;br&gt;in: snapshot (вопрос + чанки) + draft&lt;br&gt;факты о препаратах — только из чанков #4&lt;br&gt;out: verdict = ok / incomplete / hallucination&lt;br&gt;+ missing — что искать в вебе (Tavily)&lt;/font&gt;" vertex="1">
           <mxGeometry height="115" width="271" x="580" y="445" as="geometry" />
         </mxCell>
         <mxCell id="BpKG77RV4ucIvc91sapu-23" edge="1" parent="1" source="BpKG77RV4ucIvc91sapu-11" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;defaultLabelBackgroundColor=page;labelPadding=0 4;" target="BpKG77RV4ucIvc91sapu-22" value="draft (в Context не пишется)">
@@ -124,7 +124,7 @@
             </mxGeometry>
           </mxCell>
         </mxCell>
-        <mxCell id="BpKG77RV4ucIvc91sapu-28" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;#7 Web search · web_search.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;missing goes Tavily&lt;br&gt;in: query from grader&lt;br&gt;search_web(query) → results&lt;br&gt;format_web_for_llm → web_context&lt;br&gt;out: web_context (Tavily) | fail&lt;/font&gt;" vertex="1">
+        <mxCell id="BpKG77RV4ucIvc91sapu-28" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;#7 Web search · web_search.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;missing goes Tavily&lt;br&gt;in: missing + question + entities&lt;br&gt;search_web(missing) → results&lt;br&gt;format_web_for_llm → web_context&lt;br&gt;out: web_context | пусто (→ #8)&lt;/font&gt;" vertex="1">
           <mxGeometry height="95" width="230" x="300" y="610" as="geometry" />
         </mxCell>
         <mxCell id="BpKG77RV4ucIvc91sapu-29" edge="1" parent="1" source="BpKG77RV4ucIvc91sapu-33" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=1;entryDx=0;entryDy=0;defaultLabelBackgroundColor=page;labelPadding=0 4;" target="BpKG77RV4ucIvc91sapu-24" value="Answer">
@@ -141,10 +141,10 @@
             </mxGeometry>
           </mxCell>
         </mxCell>
-        <mxCell id="BpKG77RV4ucIvc91sapu-33" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;#9 Generate web · generate.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;generate_web(snapshot,&lt;br&gt;web_context, draft)&lt;br&gt;in: тот же snapshot + draft + Tavily result&lt;br&gt;out: Answer, outcome = answered&lt;/font&gt;" vertex="1">
+        <mxCell id="BpKG77RV4ucIvc91sapu-33" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;" value="&lt;b&gt;#9 Generate web · generate.py&lt;/b&gt;&lt;br&gt;&lt;font style='font-size:10px' color='#666666'&gt;generate_web(snapshot,&lt;br&gt;web_context, draft)&lt;br&gt;in: тот же snapshot + draft + web_context&lt;br&gt;out: Answer, outcome = answered&lt;/font&gt;" vertex="1">
           <mxGeometry height="100" width="200" x="10" y="620" as="geometry" />
         </mxCell>
-        <mxCell id="BpKG77RV4ucIvc91sapu-34" edge="1" parent="1" source="BpKG77RV4ucIvc91sapu-28" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;defaultLabelBackgroundColor=page;labelPadding=0 4;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.685;entryY=0;entryDx=0;entryDy=0;" target="BpKG77RV4ucIvc91sapu-33" value="Tavily result, draft">
+        <mxCell id="BpKG77RV4ucIvc91sapu-34" edge="1" parent="1" source="BpKG77RV4ucIvc91sapu-28" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;defaultLabelBackgroundColor=page;labelPadding=0 4;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0.685;entryY=0;entryDx=0;entryDy=0;" target="BpKG77RV4ucIvc91sapu-33" value="web_context, draft">
           <mxGeometry relative="1" x="0.748" as="geometry">
             <Array as="points">
               <mxPoint x="255" y="657.5" />
@@ -201,6 +201,9 @@
         </mxCell>
         <mxCell id="e_end_ok" edge="1" parent="1" source="BpKG77RV4ucIvc91sapu-24" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" target="end_ok">
           <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="mcp_note" parent="1" style="rounded=1;whiteSpace=wrap;html=1;dashed=1;fillColor=#e1d5e7;strokeColor=#9673a6;align=left;verticalAlign=top;spacing=6;fontSize=10;" value="&lt;b&gt;MCP server · /mcp&lt;/b&gt; (streamable HTTP, stateless)&lt;br&gt;клиенты: Claude Desktop, Cursor, Zoo Code&lt;br&gt;rag_search = #1 + #2 → chunks&lt;br&gt;ask_assistant = #0 … #10 → answer" vertex="1">
+          <mxGeometry height="95" width="200" x="690" y="95" as="geometry" />
         </mxCell>
       </root>
     </mxGraphModel>
