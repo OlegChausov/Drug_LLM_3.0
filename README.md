@@ -295,6 +295,45 @@ The app container reaches Ollama by service name at `http://ollama:11434`
 inside the Compose network; `docker-compose.yml` sets this automatically. Pull
 the model with the same command from step 4.
 
+On the first run of the `full` or `eval` profile, the `hf-init` service
+downloads the embedding model (~2 GB) into the `hf_cache` volume once: RAG
+opens it with `local_files_only=True`, so an empty cache would fail in Docker.
+
+### Phoenix and eval
+
+Phoenix collects traces for every turn: the question, nodes #1–#9, grader
+verdict, search query, chunks and LLM tokens. UI: <http://127.0.0.1:6006>.
+The port is published on localhost only. Phoenix 21+ enables authentication in
+Docker by default; locally it is disabled (`PHOENIX_ENABLE_AUTH=false`) because
+the UI is not exposed to the network.
+
+Eval is a manual one-shot container (there is no scheduler):
+
+```bash
+# full golden set with the LLM judge
+docker compose --profile eval run --rm eval python -m eval
+
+# quick pass without the judge
+docker compose --profile eval run --rm eval python -m eval --limit 5 --no-judge
+
+# resume an interrupted run
+docker compose --profile eval run --rm eval python -m eval --resume --run-id <id>
+```
+
+Report: `eval/results/report-<run_id>.md`, summary: `summary-<run_id>.json`.
+Code metrics (branch, verdict, `missing`, format, citations) are computed
+without an LLM; the judge adds `faithfulness / relevance / completeness`.
+The judge receives RAG chunks and web sources with separate limits
+(`EVAL_JUDGE_CONTEXT_MAX_CHARS` and `EVAL_JUDGE_WEB_CONTEXT_MAX_CHARS`);
+otherwise long chunks push the web context out and web answers get f=0.
+`--resume` continues the run: failed generation cases are started again, and
+cases whose judge call failed are re-scored. To recompute the judge entirely,
+delete `eval/results/judge-<run_id>.jsonl` and run the same `--run-id --resume`.
+In Docker, `EVAL_GENERATOR_MODEL` with `LLM_PROVIDER=ollama` must be a regular
+Ollama tag (`qwen3:4b`, `qwen2.5:7b-instruct`): Modelfile tags built on the host
+are not visible in the container. With `LLM_PROVIDER=openrouter`, pass an API
+model id (defaults to `OPENROUTER_MODEL`).
+
 ---
 
 ## Configuration
@@ -307,6 +346,10 @@ The main variables are documented in `.env.example`. The most important ones:
 | `OLLAMA_PORT` | `11434` | host port of the Ollama container |
 | `OLLAMA_VERSION` | `latest` | Ollama image tag |
 | `MODEL` | `qwen3:4b` | model for answers, NER and grading |
+| `LLM_PROVIDER` | `ollama` | `ollama` or `openrouter` — a single line switches all roles to the API |
+| `OPENROUTER_MODEL` | `nvidia/nemotron-3.5-super-vl:free` | API model when `LLM_PROVIDER=openrouter` |
+| `LLM_API_PREDICT_MULTIPLIER` | `6` | multiplies the API token limit: reasoning models spend it on thinking |
+| `OPENROUTER_MAX_TOKENS` / `_EXTRACT` / `_GRADER` | — | explicit per-role token limit for the API (overrides the multiplier) |
 | `MODEL_EXTRACT` / `MODEL_GRADER` | empty → inherits `MODEL` | separate models per role; each extra name is an extra copy in RAM |
 | `LLM_NUM_CTX` | `4096` | context window shared by all roles |
 | `LLM_NUM_PREDICT` | `1500` | max generated tokens for the main answer |
@@ -323,6 +366,30 @@ The main variables are documented in `.env.example`. The most important ones:
 | `TAVILY_API_KEY` | empty | web search for the fallback branch |
 | `HF_REPO_ID` | `OlegChausov/drug-llm-storage` | dataset with the databases |
 | `DEEP_SEEK_API_KEY` | empty | ETL only; not needed at runtime |
+
+### LLM provider: Ollama or OpenRouter
+
+By default all roles (`main`, `extract`, `grader`) use the local Ollama. To move
+them to an OpenAI-compatible API (OpenRouter), a single line in `.env` is
+enough:
+
+```env
+LLM_PROVIDER=openrouter
+```
+
+The default model is `nvidia/nemotron-3.5-super-vl:free`; the key is taken from
+`OPENROUTER_API_KEY` or the existing `openrouter_api_key`. RAG embeddings stay
+local, and `rag.py`, the graph and the prompts are unchanged. If the free model
+does not accept `response_format=json_object`, set `LLM_API_JSON_MODE=0`.
+To go back to local Ollama: `LLM_PROVIDER=ollama`.
+
+The eval judge is configured separately and should be of a different family than
+the generator. Any OpenAI-compatible endpoint works: Google AI Studio
+(`EVAL_JUDGE_API_URL=https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`,
+key in `EVAL_JUDGE_API_KEY`) or OpenRouter (if the URL contains `openrouter.ai`
+and `EVAL_JUDGE_API_KEY` is empty, `OPENROUTER_API_KEY` is used). On `429` the
+judge retries with backoff (`EVAL_JUDGE_MAX_RETRIES`, `EVAL_JUDGE_RETRY_BACKOFF`)
+and checks API availability before the judge stage starts.
 
 ---
 

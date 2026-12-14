@@ -77,6 +77,7 @@ from LLM_app.langgraph.message import (
     content_to_text,
 )
 from LLM_app.llm import llm_slot, main_llm
+from LLM_app.observability import record_llm_usage
 
 
 # --- Настройки #4/#9 --------------------------------------------------------
@@ -373,6 +374,7 @@ async def generate(context: Context) -> AssistantMessage:
 
     async with llm_slot("main"):
         response = await main_llm.ainvoke(messages)
+    record_llm_usage(response, "main")
 
     text = _clean_answer(content_to_text(response.content), context.question_text())
     print(
@@ -415,6 +417,7 @@ async def generate_web(
 
     async with llm_slot("main"):
         response = await main_llm.ainvoke(messages)
+    record_llm_usage(response, "main")
 
     text = _clean_answer(content_to_text(response.content), question)
 
@@ -434,6 +437,7 @@ async def generate_web(
         ]
         async with llm_slot("main"):
             response = await main_llm.ainvoke(retry)
+        record_llm_usage(response, "main")
         text = _clean_answer(content_to_text(response.content), question)
 
     print(

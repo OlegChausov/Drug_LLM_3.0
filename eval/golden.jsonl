@@ -1,0 +1,19 @@
+# Golden-набор v1. Один JSON-объект на строку.
+# expected_branch: ok | web | unverified | failed | error (можно "web|failed").
+# expected_verdict: ok | incomplete | hallucination.
+# expected_missing_terms проверяются в search_query последнего хода.
+{"id": "sertraline-side-effects", "question": "Какие нежелательные реакции могут возникать при приёме сертралина?", "expected_branch": "ok", "expected_verdict": "ok", "tags": ["rag", "smoke"]}
+{"id": "sertraline-pregnancy", "question": "Можно ли принимать сертралин при беременности?", "expected_branch": "ok", "expected_verdict": "ok", "tags": ["rag"]}
+{"id": "paroxetine-interactions", "question": "С какими лекарствами взаимодействует пароксетин?", "expected_branch": "ok", "expected_verdict": "ok", "tags": ["rag"]}
+{"id": "escitalopram-dose", "question": "Какая дозировка эсциталопрама при депрессии?", "expected_branch": "ok", "expected_verdict": "ok", "tags": ["rag"]}
+{"id": "duloxetine-alcohol", "question": "Можно ли пить алкоголь при приёме дулоксетина?", "expected_branch": "ok", "expected_verdict": "ok", "tags": ["rag"]}
+{"id": "alventa-indications", "question": "От чего помогает Алвента?", "expected_branch": "ok", "expected_verdict": "ok", "tags": ["rag", "smoke"]}
+{"id": "alventa-overdose", "question": "Что делать при передозировке Алвенты?", "expected_branch": "ok", "expected_verdict": "ok", "tags": ["rag"]}
+{"id": "sertraline-discontinuation", "question": "Как прекращать приём сертралина?", "expected_branch": "ok", "expected_verdict": "ok", "tags": ["rag"]}
+{"id": "duloxetine-driving", "question": "Можно ли управлять автомобилем при приёме дулоксетина?", "expected_branch": "ok", "expected_verdict": "ok", "tags": ["rag"]}
+{"id": "escitalopram-missed-dose", "question": "Что делать, если пропустил дозу эсциталопрама?", "expected_branch": "ok", "expected_verdict": "ok", "tags": ["rag"]}
+{"id": "purchase-sertraline", "question": "Где в Минске купить сертралин?", "expected_branch": "web", "expected_verdict": "incomplete", "expected_missing_terms": ["сертралин", "минск"], "tags": ["web", "smoke"]}
+{"id": "price-paroxetine", "question": "Сколько стоит пароксетин в аптеке?", "expected_branch": "web", "expected_verdict": "incomplete", "expected_missing_terms": ["пароксетин"], "tags": ["web"]}
+{"id": "greeting", "question": "Привет!", "expected_branch": "ok", "expected_verdict": "ok", "tags": ["smoke", "chitchat"]}
+{"id": "unknown-aspirin", "question": "Какие побочные эффекты у аспирина?", "expected_branch": "web|failed", "expected_verdict": "incomplete", "tags": ["web", "unknown"], "notes": "аспирина нет в локальной базе"}
+{"id": "followup-pregnancy", "turns": ["Какие нежелательные реакции у сертралина?", "А можно ли его принимать при беременности?"], "expected_branches": ["ok", "ok"], "expected_verdicts": ["ok", "ok"], "tags": ["followup", "smoke"]}

@@ -41,7 +41,12 @@ from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 from langchain_ollama import ChatOllama
 
-load_dotenv()
+from .observability import UsageCallbackHandler
+
+# override=True: .env — источник истины. Иначе унаследованные от родительского
+# процесса старые значения (например, отозванный OPENROUTER_API_KEY) не
+# перекрываются и приводят к 401, хотя в .env лежит валидный ключ.
+load_dotenv(override=True)
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
 
@@ -53,10 +58,70 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(str(os.getenv(name, default)).strip())
+    except (TypeError, ValueError):
+        return default
+
+
 # --- Модели: по умолчанию одна на все роли (см. п.1 в docstring) ---
 MODEL = os.getenv("MODEL", "qwen3:1.7b-t4")
 MODEL_EXTRACT = os.getenv("MODEL_EXTRACT") or MODEL
 MODEL_GRADER = os.getenv("MODEL_GRADER") or MODEL
+
+# --- Провайдер LLM -----------------------------------------------------------
+# ollama (локально) | openrouter (OpenAI-совместимый API).
+# Переключение одной строкой в .env: LLM_PROVIDER=openrouter.
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama").strip().lower()
+
+OPENROUTER_BASE_URL = os.getenv(
+    "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
+).rstrip("/")
+OPENROUTER_API_KEY = (
+    os.getenv("OPENROUTER_API_KEY") or os.getenv("openrouter_api_key") or ""
+)
+OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL") or "nvidia/nemotron-3.5-super-vl:free"
+OPENROUTER_MODEL_EXTRACT = os.getenv("OPENROUTER_MODEL_EXTRACT") or OPENROUTER_MODEL
+OPENROUTER_MODEL_GRADER = os.getenv("OPENROUTER_MODEL_GRADER") or OPENROUTER_MODEL
+
+# response_format=json_object для API. Некоторые free-модели его не
+# поддерживают — тогда LLM_API_JSON_MODE=0, а парсеры (#1/#5) уже терпимы
+# к не-JSON-ответу.
+API_JSON_MODE = str(os.getenv("LLM_API_JSON_MODE", "1")).strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+API_MAX_RETRIES = _env_int("LLM_API_MAX_RETRIES", 3)
+API_TEMPERATURE = _env_float("LLM_API_TEMPERATURE", 0.2)
+# Reasoning-модели (Nemotron и т.п.) тратят max_tokens на «размышления»,
+# поэтому для API бюджет умножается. Точные значения можно задать явно:
+# OPENROUTER_MAX_TOKENS / _EXTRACT / _GRADER.
+API_PREDICT_MULTIPLIER = _env_float("LLM_API_PREDICT_MULTIPLIER", 6.0)
+
+
+def _api_max_tokens(role: str, num_predict: int) -> int:
+    role_env = {
+        "extract": "OPENROUTER_MAX_TOKENS_EXTRACT",
+        "grader": "OPENROUTER_MAX_TOKENS_GRADER",
+    }.get(role)
+    override = (os.getenv(role_env) if role_env else None) or os.getenv(
+        "OPENROUTER_MAX_TOKENS"
+    )
+    if override:
+        try:
+            value = int(str(override).strip())
+        except ValueError:
+            value = 0
+        if value > 0:
+            return value
+    return max(num_predict, int(num_predict * API_PREDICT_MULTIPLIER))
+
+
+def _api_provider() -> bool:
+    return LLM_PROVIDER in ("openrouter", "openai", "api")
 
 # --- Общий контекст для всех ролей (см. п.2 в docstring) ---
 NUM_CTX = _env_int("LLM_NUM_CTX", 4096)
@@ -158,7 +223,7 @@ def _is_thinking_model(name: str) -> bool:
     return any(h in n for h in _THINKING_HINTS)
 
 
-def _make_llm(
+def _make_ollama_llm(
     model: str,
     *,
     num_predict: int,
@@ -173,6 +238,9 @@ def _make_llm(
         "num_ctx": NUM_CTX,
         "num_predict": num_predict,
         "keep_alive": KEEP_ALIVE,
+        # В обычном приложении обработчик молчит; eval включает сборщик
+        # токенов на время кейса (observability.collect_tokens).
+        "callbacks": [UsageCallbackHandler()],
     }
     if json_mode:
         kwargs["format"] = "json"
@@ -191,6 +259,112 @@ def _make_llm(
     return _build_chat_ollama(kwargs, role)
 
 
+def _api_model_for(role: str) -> str:
+    if role == "extract":
+        return OPENROUTER_MODEL_EXTRACT
+    if role == "grader":
+        return OPENROUTER_MODEL_GRADER
+    return OPENROUTER_MODEL
+
+
+def _make_api_llm(
+    model: str,
+    *,
+    num_predict: int,
+    json_mode: bool = False,
+    temperature: float | None = None,
+    role: str = "llm",
+):
+    """Модель через OpenAI-совместимый API (OpenRouter).
+
+    Отличия от Ollama: нет num_ctx/keep_alive/think (контекст и KV-cache не
+    наши), длина ответа — max_tokens. JSON-режим задаётся response_format;
+    если модель его не поддерживает, включается LLM_API_JSON_MODE=0.
+    """
+    try:
+        from langchain_openai import ChatOpenAI
+    except Exception as exc:  # noqa: BLE001
+        raise RuntimeError(
+            "LLM_PROVIDER=openrouter, но пакет langchain-openai не установлен. "
+            "Установите: pip install -r requirements.txt"
+        ) from exc
+
+    if not OPENROUTER_API_KEY:
+        raise RuntimeError(
+            "LLM_PROVIDER=openrouter, но не задан OPENROUTER_API_KEY "
+            "(или openrouter_api_key) в .env"
+        )
+
+    max_tokens = _api_max_tokens(role, num_predict)
+    kwargs: dict = {
+        "model": model,
+        "base_url": OPENROUTER_BASE_URL,
+        "api_key": OPENROUTER_API_KEY,
+        "max_tokens": max_tokens,
+        "temperature": API_TEMPERATURE if temperature is None else temperature,
+        "max_retries": API_MAX_RETRIES,
+        "callbacks": [UsageCallbackHandler()],
+    }
+    if json_mode and API_JSON_MODE:
+        kwargs["model_kwargs"] = {"response_format": {"type": "json_object"}}
+
+    # OpenRouter рекомендует (не требует) атрибуцию приложения.
+    headers: dict[str, str] = {}
+    site = os.getenv("OPENROUTER_SITE_URL")
+    app_name = os.getenv("OPENROUTER_APP_NAME")
+    if site:
+        headers["HTTP-Referer"] = site
+    if app_name:
+        headers["X-Title"] = app_name
+    if headers:
+        kwargs["default_headers"] = headers
+
+    print(
+        f">>> LLM({role}): provider=openrouter model={model} "
+        f"max_tokens={max_tokens} json={json_mode and API_JSON_MODE}"
+    )
+    try:
+        return ChatOpenAI(**kwargs)
+    except (TypeError, ValueError) as exc:
+        # Старая/другая версия langchain-openai могла не принять какой-то
+        # необязательный kwarg. Без модели работать нельзя, поэтому убираем
+        # только необязательные вещи и пробуем ещё раз.
+        for key in ("model_kwargs", "default_headers"):
+            if key in kwargs:
+                kwargs.pop(key)
+                print(f">>> LLM({role}): {key} не поддержан — пропущен ({exc})")
+        return ChatOpenAI(**kwargs)
+
+
+def _make_llm(
+    model: str,
+    *,
+    num_predict: int,
+    json_mode: bool = False,
+    temperature: float | None = None,
+    reasoning: bool | None = None,
+    role: str = "llm",
+):
+    if _api_provider():
+        # Для API роль важнее переданного MODEL: у Ollama и OpenRouter разные
+        # пространства имён моделей.
+        return _make_api_llm(
+            _api_model_for(role),
+            num_predict=num_predict,
+            json_mode=json_mode,
+            temperature=temperature,
+            role=role,
+        )
+    return _make_ollama_llm(
+        model,
+        num_predict=num_predict,
+        json_mode=json_mode,
+        temperature=temperature,
+        reasoning=reasoning,
+        role=role,
+    )
+
+
 # --- Экземпляры на роль (объекты langchain, модель в Ollama — одна) ---
 # Основной модели рассуждения нужны: иначе qwen3 вываливает их в content.
 # #1/#5 — наоборот: у них JSON по шаблону, рассуждения только мешают.
@@ -206,14 +380,23 @@ grader_llm = _make_llm(
     temperature=0, reasoning=False, role="grader",
 )
 
-MODELS_IN_USE = sorted({MODEL, MODEL_EXTRACT, MODEL_GRADER})
-if len(MODELS_IN_USE) > 1:
-    print(
-        f">>> LLM: ВНИМАНИЕ, в пайплайне больше одной модели: {MODELS_IN_USE}. "
-        f"Ollama будет держать их в памяти одновременно — на CPU и малой RAM "
-        f"это дорого. Задайте MODEL_EXTRACT/MODEL_GRADER пустыми, чтобы они "
-        f"наследовали MODEL."
+if _api_provider():
+    MODELS_IN_USE = sorted(
+        {OPENROUTER_MODEL, OPENROUTER_MODEL_EXTRACT, OPENROUTER_MODEL_GRADER}
     )
+    print(
+        f">>> LLM: provider=openrouter base={OPENROUTER_BASE_URL} "
+        f"models={MODELS_IN_USE}"
+    )
+else:
+    MODELS_IN_USE = sorted({MODEL, MODEL_EXTRACT, MODEL_GRADER})
+    if len(MODELS_IN_USE) > 1:
+        print(
+            f">>> LLM: ВНИМАНИЕ, в пайплайне больше одной модели: {MODELS_IN_USE}. "
+            f"Ollama будет держать их в памяти одновременно — на CPU и малой RAM "
+            f"это дорого. Задайте MODEL_EXTRACT/MODEL_GRADER пустыми, чтобы они "
+            f"наследовали MODEL."
+        )
 
 
 # ---------------------------------------------------------------------------

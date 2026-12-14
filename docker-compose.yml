@@ -29,6 +29,33 @@ services:
       "
     restart: "no"
 
+  # Один раз скачивает модель эмбеддингов в volume hf_cache. RAG открывает
+  # SentenceTransformer с local_files_only=True, поэтому в контейнере модель
+  # должна лежать в кэше ДО первого запроса, иначе #2 упадёт.
+  # Запускается только вместе с профилями full/eval, которые её используют.
+  hf-init:
+    profiles: ["full", "eval"]
+    image: python:3.12.7-slim
+    container_name: hf-init
+    volumes:
+      - hf_cache:/hf_cache
+    environment:
+      - HF_HOME=/hf_cache
+      - HF_TOKEN=${HF_TOKEN:-}
+      - EMBED_MODEL_NAME=${EMBED_MODEL_NAME:-intfloat/multilingual-e5-large}
+    command: >
+      sh -c "
+        if [ -f /hf_cache/.model_ready ]; then
+          echo 'Embedding model already cached, skipping download';
+          exit 0;
+        fi;
+        pip install --quiet 'huggingface_hub>=0.30' &&
+        (hf download ${EMBED_MODEL_NAME:-intfloat/multilingual-e5-large} ||
+         huggingface-cli download ${EMBED_MODEL_NAME:-intfloat/multilingual-e5-large}) &&
+        touch /hf_cache/.model_ready
+      "
+    restart: "no"
+
   qdrant:
     image: qdrant/qdrant:${QDRANT_VERSION:-v1.19.1}
     container_name: qdrant
@@ -103,6 +130,35 @@ services:
     #           count: all
     #           capabilities: [gpu]
 
+  # Phoenix — трейсы, датасеты и eval-результаты. Работает всегда: даже если
+  # eval не запускали, приложение шлёт сюда спаны (PHOENIX_ENABLED=1).
+  # UI: http://127.0.0.1:6006. Порт только на localhost, auth выключена
+  # (PHOENIX_ENABLE_AUTH=false) — публично выставлять нельзя.
+  phoenix:
+    image: arizephoenix/phoenix:${PHOENIX_VERSION:-22.2.0}
+    container_name: phoenix
+    ports:
+      - "127.0.0.1:${PHOENIX_PORT:-6006}:6006"
+    environment:
+      - PHOENIX_WORKING_DIR=/data
+      # Phoenix 21+ включает авторизацию в Docker (PHOENIX_HOST=::). Нам она
+      # не нужна: порт опубликован только на 127.0.0.1 и это локальный UI.
+      # Если когда-нибудь выставите Phoenix в сеть — включите auth обратно.
+      - PHOENIX_ENABLE_AUTH=${PHOENIX_ENABLE_AUTH:-false}
+    volumes:
+      - phoenix_data:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:6006/healthz', timeout=3)"
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    restart: unless-stopped
+
   # Полный Docker-режим: `docker compose --profile full up -d --build`.
   # Без профиля поднимаются БД и Ollama, а приложение запускается на хосте.
   app:
@@ -120,16 +176,23 @@ services:
       - NEO4J_URI=bolt://neo4j:7687
       - OLLAMA_BASE_URL=http://ollama:11434
       - HF_HOME=/root/.cache/huggingface
+      - PHOENIX_ENABLED=1
+      - PHOENIX_COLLECTOR_ENDPOINT=http://phoenix:6006
+      - PHOENIX_PROJECT_NAME=${PHOENIX_PROJECT_NAME:-drug-llm}
     volumes:
       - hf_cache:/root/.cache/huggingface
     depends_on:
       storage-init:
+        condition: service_completed_successfully
+      hf-init:
         condition: service_completed_successfully
       qdrant:
         condition: service_started
       neo4j:
         condition: service_healthy
       ollama:
+        condition: service_healthy
+      phoenix:
         condition: service_healthy
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/ui_lg >/dev/null || exit 1"]
@@ -139,6 +202,49 @@ services:
       start_period: 60s
     restart: unless-stopped
 
+  # Офлайн-eval. Профиль "eval": обычный `up -d` его НЕ поднимает.
+  #
+  #   docker compose --profile eval run --rm eval python -m eval
+  #   docker compose --profile eval run --rm eval python -m eval --limit 5 --no-judge
+  #
+  # Контейнер одноразовый: стартует, считает, выходит, удаляется. Модели
+  # судьи и генератора скачиваются внутри прогона (если их нет) и
+  # выгружаются из Ollama по keep_alive=0.
+  eval:
+    profiles: ["eval"]
+    build:
+      context: .
+      dockerfile: Dockerfile.eval
+    env_file:
+      - .env
+    environment:
+      - QDRANT_URL=http://qdrant:6333
+      - NEO4J_URI=bolt://neo4j:7687
+      - OLLAMA_BASE_URL=http://ollama:11434
+      - HF_HOME=/root/.cache/huggingface
+      - PHOENIX_ENABLED=1
+      - PHOENIX_COLLECTOR_ENDPOINT=http://phoenix:6006
+      - EVAL_PHOENIX_PROJECT=drug-llm-eval
+    volumes:
+      - hf_cache:/root/.cache/huggingface
+      - ./eval/results:/app/eval/results
+      - ./eval/golden.jsonl:/app/eval/golden.jsonl:ro
+    depends_on:
+      storage-init:
+        condition: service_completed_successfully
+      hf-init:
+        condition: service_completed_successfully
+      qdrant:
+        condition: service_started
+      neo4j:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+      phoenix:
+        condition: service_healthy
+    restart: "no"
+
 volumes:
   hf_cache:
   ollama_models:
+  phoenix_data:

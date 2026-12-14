@@ -31,6 +31,7 @@ import asyncio
 from dataclasses import dataclass
 
 from LLM_app.llm import request_slot
+from LLM_app.observability import span
 
 from .context import Context
 from .graph import TURN_GRAPH, Outcome, TurnState
@@ -85,7 +86,26 @@ def reply_for(result: TurnState) -> str:
 
 
 async def run_turn(session: Context, question: str) -> TurnResult:
-    """Провести один вопрос по графу и закрыть ход в журнале #3."""
+    """Провести один вопрос по графу и закрыть ход в журнале #3.
+
+    Корневой спан `turn` — граница запроса для Phoenix: к нему цепляются
+    спаны узлов #1–#9, а outcome и длина ответа пишутся сюда.
+    """
+    with span(
+        "turn",
+        **{
+            "turn.question": question,
+            "session.messages": len(session),
+        },
+    ) as current:
+        result = await _run_turn(session, question)
+        current.set_attribute("turn.outcome", result.outcome)
+        current.set_attribute("turn.reply_chars", len(result.reply))
+        current.set_attribute("session.messages_after", len(session))
+        return result
+
+
+async def _run_turn(session: Context, question: str) -> TurnResult:
     label = question[:8] or "req"
     try:
         async with request_slot(label):

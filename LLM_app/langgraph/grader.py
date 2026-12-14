@@ -57,6 +57,7 @@ from LLM_app.langgraph.message import (
     content_to_text,
 )
 from LLM_app.llm import grader_llm, llm_slot
+from LLM_app.observability import record_llm_usage
 
 
 # --- Настройки #5 -----------------------------------------------------------
@@ -363,6 +364,7 @@ async def grade(context: Context, draft: str) -> Verdict:
 
     async with llm_slot("grader"):
         response = await grader_llm.ainvoke(prompt)
+    record_llm_usage(response, "grader")
 
     raw = content_to_text(response.content)
     verdict = parse_verdict(raw, question)

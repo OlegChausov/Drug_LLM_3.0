@@ -292,6 +292,46 @@ docker compose --profile full up -d --build
 `http://ollama:11434` внутри сети Compose; `docker-compose.yml` задаёт это
 автоматически. Модель скачивается той же командой из шага 4.
 
+При первом запуске профилей `full` или `eval` сервис `hf-init` один раз
+скачивает модель эмбеддингов (~2 ГБ) в volume `hf_cache`: RAG открывает её
+с `local_files_only=True` и без кэша упал бы в контейнере.
+
+### Phoenix и eval
+
+Phoenix собирает трейсы всех ходов: вопрос, узлы #1–#9, вердикт градера,
+поисковый запрос, чанки и токены LLM. UI: <http://127.0.0.1:6006>.
+Порт опубликован только на localhost. Phoenix 21+ в Docker включает
+авторизацию по умолчанию; локально она выключена (`PHOENIX_ENABLE_AUTH=false`),
+потому что UI не выставляется в сеть.
+
+Eval запускается вручную отдельным одноразовым контейнером (планировщика нет):
+
+```bash
+# весь golden-набор, с LLM-судьёй
+docker compose --profile eval run --rm eval python -m eval
+
+# быстрая проверка без судьи
+docker compose --profile eval run --rm eval python -m eval --limit 5 --no-judge
+
+# продолжить прерванный прогон
+docker compose --profile eval run --rm eval python -m eval --resume --run-id <id>
+```
+
+Отчёт: `eval/results/report-<run_id>.md`, сводка: `summary-<run_id>.json`.
+Кодовые метрики (маршрут, вердикт, `missing`, формат, цитаты) считаются без
+LLM; судья добавляет `faithfulness / relevance / completeness`.
+Судье отдаются RAG-чанки и веб-источники с раздельными лимитами
+(`EVAL_JUDGE_CONTEXT_MAX_CHARS` и `EVAL_JUDGE_WEB_CONTEXT_MAX_CHARS`), иначе
+длинные чанки вытесняют веб-контекст и faithfulness веб-ответов падает в ноль.
+`--resume` продолжает прогон: упавшие кейсы генерации запускаются заново,
+кейсы с ошибкой судьи переоцениваются. Чтобы пересчитать судью целиком,
+удалите `eval/results/judge-<run_id>.jsonl` и запустите тот же
+`--run-id --resume`.
+В Docker `EVAL_GENERATOR_MODEL` для `LLM_PROVIDER=ollama` должен быть обычным
+тегом Ollama (`qwen3:4b`, `qwen2.5:7b-instruct`): локально собранные
+Modelfile-теги хоста контейнеру не видны. При `LLM_PROVIDER=openrouter`
+указывайте id модели API (по умолчанию берётся `OPENROUTER_MODEL`).
+
 ---
 
 ## Конфигурация
@@ -304,6 +344,10 @@ docker compose --profile full up -d --build
 | `OLLAMA_PORT` | `11434` | порт контейнера Ollama на хосте |
 | `OLLAMA_VERSION` | `latest` | тег образа Ollama |
 | `MODEL` | `qwen3:4b` | модель для ответов, NER и градера |
+| `LLM_PROVIDER` | `ollama` | `ollama` или `openrouter` — одна строка переключает все роли на API |
+| `OPENROUTER_MODEL` | `nvidia/nemotron-3.5-super-vl:free` | модель API при `LLM_PROVIDER=openrouter` |
+| `LLM_API_PREDICT_MULTIPLIER` | `6` | во сколько раз поднять лимит токенов для API: reasoning-модели тратят его на «размышления» |
+| `OPENROUTER_MAX_TOKENS` / `_EXTRACT` / `_GRADER` | — | явный лимит токенов на роль для API (перекрывает множитель) |
 | `MODEL_EXTRACT` / `MODEL_GRADER` | пусто → наследует `MODEL` | отдельные модели на роли; каждое новое имя — ещё одна копия в RAM |
 | `LLM_NUM_CTX` | `4096` | общее окно контекста для всех ролей |
 | `LLM_NUM_PREDICT` | `1500` | максимум токенов основного ответа |
@@ -320,6 +364,30 @@ docker compose --profile full up -d --build
 | `TAVILY_API_KEY` | пусто | веб-поиск для fallback-ветки |
 | `HF_REPO_ID` | `OlegChausov/drug-llm-storage` | датасет с базами |
 | `DEEP_SEEK_API_KEY` | пусто | только для ETL; рантайму не нужен |
+
+### Провайдер LLM: Ollama или OpenRouter
+
+По умолчанию все роли (`main`, `extract`, `grader`) идут в локальную Ollama.
+Чтобы перевести их на OpenAI-совместимый API (OpenRouter), достаточно одной
+строки в `.env`:
+
+```env
+LLM_PROVIDER=openrouter
+```
+
+Модель по умолчанию — `nvidia/nemotron-3.5-super-vl:free`; ключ берётся из
+`OPENROUTER_API_KEY` или существующего `openrouter_api_key`. RAG-эмбеддинги
+остаются локальными, `rag.py`, граф и промпты не меняются. Если free-модель
+не принимает `response_format=json_object`, поставьте `LLM_API_JSON_MODE=0`.
+Вернуть локальную Ollama: `LLM_PROVIDER=ollama`.
+
+Судья eval настраивается отдельно и должен быть другого семейства, чем
+генератор. Поддерживается любой OpenAI-совместимый endpoint: Google AI Studio
+(`EVAL_JUDGE_API_URL=https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`,
+ключ — в `EVAL_JUDGE_API_KEY`) или OpenRouter (если URL содержит `openrouter.ai`,
+а `EVAL_JUDGE_API_KEY` пуст, берётся `OPENROUTER_API_KEY`). На `429` судья
+повторяет запрос с backoff (`EVAL_JUDGE_MAX_RETRIES`,
+`EVAL_JUDGE_RETRY_BACKOFF`) и проверяет доступность API до начала стадии judge.
 
 ---
 

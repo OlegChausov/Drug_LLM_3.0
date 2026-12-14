@@ -40,6 +40,7 @@ from typing import Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
+from ..observability import traced
 from .context import Context
 from .generate import generate as _generate
 from .generate import generate_web as _generate_web
@@ -358,13 +359,15 @@ def _build_graph():
     """
     graph = StateGraph(TurnState)
 
-    graph.add_node("extract", extract)
-    graph.add_node("retrieve", retrieve_node)
-    graph.add_node("stash", stash)
-    graph.add_node("generate", generate_node)
-    graph.add_node("grade", grade_node)
-    graph.add_node("web_search", web_search_node)
-    graph.add_node("generate_web", generate_web_node)
+    # Узлы обёрнуты в OTel-спаны. Без PHOENIX_ENABLED это no-op, поэтому
+    # граф ведёт себя ровно как раньше; с Phoenix в UI видно каждый шаг.
+    graph.add_node("extract", traced("node.extract")(extract))
+    graph.add_node("retrieve", traced("node.retrieve")(retrieve_node))
+    graph.add_node("stash", traced("node.stash")(stash))
+    graph.add_node("generate", traced("node.generate")(generate_node))
+    graph.add_node("grade", traced("node.grade")(grade_node))
+    graph.add_node("web_search", traced("node.web_search")(web_search_node))
+    graph.add_node("generate_web", traced("node.generate_web")(generate_web_node))
 
     graph.add_edge(START, "extract")
     graph.add_conditional_edges(

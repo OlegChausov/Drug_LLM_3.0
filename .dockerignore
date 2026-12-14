@@ -21,3 +21,5 @@ test_*.py
 upload_to_hf.py
 ner_export.json
 mapping_*.json
+# Результаты eval монтируются в контейнер, в образ не попадают.
+eval/results/

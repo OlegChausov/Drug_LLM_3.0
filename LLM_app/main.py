@@ -1,17 +1,36 @@
 
 # LLM_app/main.py
 
+from contextlib import asynccontextmanager
+from typing import AsyncIterator
+
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
 from .config import STATIC_DIR
 from .mcp_server import install_mcp, mcp_lifespan
+from .observability import init_tracing, shutdown_tracing
 from .routers import all_routers
 
 
-# lifespan поднимает session manager MCP: смонтированное приложение свой
-# lifespan не запускает, поэтому это делает хост (см. mcp_server/server.py).
-app = FastAPI(lifespan=mcp_lifespan)
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Lifespan приложения: Phoenix (если включён) + session manager MCP.
+
+    `init_tracing` идемпотентен и при `PHOENIX_ENABLED=0` ничего не делает,
+    поэтому локальный запуск без Phoenix остаётся прежним.
+    """
+    init_tracing()
+    # Смонтированное приложение свой lifespan не запускает, поэтому session
+    # manager MCP поднимает хост (см. mcp_server/server.py).
+    try:
+        async with mcp_lifespan(app):
+            yield
+    finally:
+        shutdown_tracing()
+
+
+app = FastAPI(lifespan=lifespan)
 # Путь к статике берётся из config.py (PROJECT_ROOT / "static"), а не
 # пересчитывается здесь через dirname(dirname(abspath(__file__))): один
 # источник правды для путей проекта.
