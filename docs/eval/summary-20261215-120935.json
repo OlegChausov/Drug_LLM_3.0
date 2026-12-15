@@ -1,0 +1,68 @@
+{
+  "run_id": "20261215-120935",
+  "started_at": "2026-12-15T09:09:39+00:00",
+  "finished_at": "2026-12-15T09:23:01+00:00",
+  "dataset": "eval/golden.jsonl",
+  "generator_model": "deepseek-v4-pro",
+  "judge_model": "gemini-3.5-flash-lite",
+  "cases": 15,
+  "errors": 0,
+  "latency": {
+    "mean_s": 30.237398073329434,
+    "p95_s": 55.05826939997496
+  },
+  "branches": {
+    "ok": 10,
+    "web": 5
+  },
+  "verdicts": {
+    "ok": 10,
+    "incomplete": 5
+  },
+  "tokens": {
+    "input": 129562,
+    "output": 23485,
+    "total": 153047,
+    "calls": 53,
+    "mean_per_case": 10203.133333333333
+  },
+  "code": [
+    {
+      "name": "answer.nonempty",
+      "n": 16,
+      "mean": 1.0,
+      "pass_rate": 1.0
+    },
+    {
+      "name": "branch",
+      "n": 16,
+      "mean": 0.8125,
+      "pass_rate": 0.8125
+    },
+    {
+      "name": "missing.terms",
+      "n": 2,
+      "mean": 1.0,
+      "pass_rate": 1.0
+    },
+    {
+      "name": "verdict",
+      "n": 16,
+      "mean": 0.8125,
+      "pass_rate": 0.8125
+    },
+    {
+      "name": "web.citation",
+      "n": 5,
+      "mean": 1.0,
+      "pass_rate": 1.0
+    }
+  ],
+  "judge": {
+    "n": 15,
+    "errors": 0,
+    "faithfulness": 1.0,
+    "relevance": 1.0,
+    "completeness": 0.9733333333333333
+  }
+}

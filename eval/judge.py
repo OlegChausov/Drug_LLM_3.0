@@ -3,8 +3,9 @@
 """
 LLM-судья eval: любой OpenAI-совместимый chat/completions API.
 
-Сейчас используется Google AI Studio (gemini-3.5-flash-lite). Судья — модель
-ДРУГОГО семейства, чем генератор: иначе оценка предвзятая.
+Модель судьи задаётся через EVAL_JUDGE_MODEL (или --judge-model) и должна
+быть ДРУГОГО семейства, чем генератор: иначе оценка предвзятая. В коде имени
+модели по умолчанию нет.
 
 Зачем отдельный клиент, а не ChatOpenAI:
     * нужен один запрос со стримингом и JSON-ответом, без LangChain;
@@ -24,6 +25,8 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
+
+from LLM_app.net import httpx_transport_kwargs
 
 # Статусы, при которых имеет смысл повторить запрос (429 — лимит free-тира).
 _RETRYABLE_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
@@ -241,7 +244,10 @@ class Judge:
         if self.json_mode:
             payload["response_format"] = {"type": "json_object"}
         parts: list[str] = []
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with httpx.AsyncClient(
+            timeout=self.timeout,
+            transport=httpx.AsyncHTTPTransport(**httpx_transport_kwargs()),
+        ) as client:
             async with client.stream(
                 "POST",
                 self.api_url,
@@ -319,7 +325,8 @@ class Judge:
         for attempt in range(1, attempts + 1):
             try:
                 async with httpx.AsyncClient(
-                    timeout=min(self.timeout, 120.0)
+                    timeout=min(self.timeout, 120.0),
+                    transport=httpx.AsyncHTTPTransport(**httpx_transport_kwargs()),
                 ) as client:
                     response = await client.post(
                         self.api_url,

@@ -71,10 +71,20 @@ async def websocket_endpoint_lg(ws: WebSocket) -> None:
         """Единственное место, где вызываются граф и отправка ответа."""
         while True:
             question = await intake.next_question()
-            result = await run_turn(ctx, question)
+
+            async def emit(piece: str) -> None:
+                await ws.send_text(piece)
+
+            result = await run_turn(ctx, question, on_chunk=emit)
             try:
-                async for piece in stream_answer(result.reply):
-                    await ws.send_text(piece)
+                if not result.streamed:
+                    # #9 без стриминга (покупки) и ответы #4/#6/#8:
+                    # готовый текст режется на куски тем же протоколом.
+                    async for piece in stream_answer(result.reply):
+                        await ws.send_text(piece)
+                # Пустой кадр — явный маркер конца ответа для UI: позволяет
+                # завершить индикатор ожидания сразу, а не по таймауту.
+                await ws.send_text("")
             except (WebSocketDisconnect, RuntimeError):
                 # RuntimeError — попытка отправить в уже закрытый сокет.
                 return

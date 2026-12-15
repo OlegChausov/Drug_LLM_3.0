@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Awaitable, Callable
 from typing import Literal, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -85,6 +86,10 @@ class TurnState(TypedDict, total=False):
     web_context: str
     answer: AssistantMessage
     outcome: Outcome
+    # #9: потоковый callback WebSocket-сессии, если ответ можно стримить
+    # (финальная генерация без градера). None — buffered-путь (eval, покупки).
+    on_chunk: Callable[[str], Awaitable[None]] | None
+    streamed: bool
 
 
 # ===========================================================================
@@ -288,6 +293,7 @@ async def generate_web_node(state: TurnState) -> dict:
     draft = state.get("draft")
     draft_text = draft.text if draft is not None else None
     purchase = is_purchase_question(state["question"])
+    session_chunk = state.get("on_chunk")
 
     # Инструкции на вопрос о покупке не отвечают, поэтому черновик #4 там —
     # отказ или пересказ вопроса. Если отдать его в #9, слабая модель
@@ -295,11 +301,37 @@ async def generate_web_node(state: TurnState) -> dict:
     if purchase:
         draft_text = None
 
+    # Финальный ответ #9 не проходит градер, поэтому его можно отдавать по
+    # мере генерации. Исключение — вопросы о покупке: там ответ ещё сверяется
+    # с источниками (_addresses_are_grounded), и до проверки его показывать
+    # нельзя. Для них остаётся buffered-путь и псевдо-стрим в #10.
+    streamed_any = False
+    stream_cb = None
+    if session_chunk is not None and not purchase:
+
+        async def stream_cb(piece: str) -> None:
+            nonlocal streamed_any
+            if not piece:
+                return
+            streamed_any = True
+            await session_chunk(piece)
+
     answer = await _generate_web(
         state["snapshot"],
         state["web_context"],
         draft_text,
+        on_chunk=stream_cb,
     )
+
+    # Уже отправленный клиенту текст не переписываем: он совпадает с answer.text
+    # (стример вернул ровно то, что накопил), иначе UI и журнал #3 разошлись бы.
+    if streamed_any:
+        print(">>> #9 STREAM: ответ отдан клиенту по мере генерации")
+        return {
+            "answer": answer,
+            "outcome": "answered",
+            "streamed": True,
+        }
 
     # Правило #4 «в источниках ответа нет» в #9 не имеет смысла: веб уже
     # найден. Слабая модель всё равно дописывает отказ — вырезаем его.
@@ -312,8 +344,8 @@ async def generate_web_node(state: TurnState) -> dict:
                 text = _purchase_fallback(state["web_context"])
             answer = AssistantMessage(text=text or answer.text, source=answer.source)
 
-    # У #9 нет градера, а 1.7B на вопросе «где купить» дописывает адреса,
-    # которых в источниках нет. Проверяем только адреса: улицы и города.
+    # У #9 нет градера, а слабая модель на вопросе «где купить» дописывает
+    # адреса, которых в источниках нет. Проверяем только адреса: улицы и города.
     # Если хоть один выдуман — отдаём честную ссылку вместо вымысла.
     if purchase and answer.text and not _addresses_are_grounded(answer.text, state["web_context"]):
         print(">>> #9 GROUNDING: адреса аптек не найдены в веб-источниках -> ответ со ссылкой")
@@ -322,7 +354,7 @@ async def generate_web_node(state: TurnState) -> dict:
             source="generate_web",
         )
 
-    return {"answer": answer, "outcome": "answered"}
+    return {"answer": answer, "outcome": "answered", "streamed": False}
 
 
 # ===========================================================================

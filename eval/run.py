@@ -89,23 +89,23 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--generator-model",
         default=_env("EVAL_GENERATOR_MODEL", ""),
-        help="переопределить модель генерации (по умолчанию MODEL или OPENROUTER_MODEL)",
+        help="переопределить модель генерации (по умолчанию <PROVIDER>_MODEL или LLM_MODEL)",
     )
 
     parser.add_argument(
         "--judge-model",
-        default=_env("EVAL_JUDGE_MODEL", "gemini-3.5-flash-lite"),
-        help="модель-судья (по умолчанию EVAL_JUDGE_MODEL)",
+        default=_env("EVAL_JUDGE_MODEL", ""),
+        help="модель-судья (по умолчанию EVAL_JUDGE_MODEL; пусто — стадия judge пропускается)",
     )
     parser.add_argument(
         "--judge-api-url",
         default=_env("EVAL_JUDGE_API_URL", ""),
-        help="URL chat/completions судьи (пусто — из OPENROUTER_BASE_URL)",
+        help="URL chat/completions судьи (пусто — <PROVIDER>_BASE_URL)",
     )
     parser.add_argument(
         "--judge-api-key",
         default=_env("EVAL_JUDGE_API_KEY", ""),
-        help="ключ API-судьи (пусто — OPENROUTER_API_KEY для openrouter.ai)",
+        help="ключ API-судьи (пусто — <PROVIDER>_API_KEY, если endpoint свой)",
     )
     parser.add_argument(
         "--judge-context-max-chars",
@@ -138,6 +138,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="лимит токенов ответа судьи (reasoning тоже тратит его)",
     )
     parser.add_argument(
+        "--judge-min-interval",
+        type=float,
+        default=_float_env("EVAL_JUDGE_MIN_INTERVAL", 21.0),
+        help="минимальная пауза между вызовами судьи, секунды (free Google ~3/мин)",
+    )
+    parser.add_argument(
         "--judge-retry-backoff",
         type=float,
         default=_float_env("EVAL_JUDGE_RETRY_BACKOFF", 30.0),
@@ -146,19 +152,36 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def _is_api_provider(value: str) -> bool:
-    return (value or "").strip().lower() in ("openrouter", "openai", "api")
+def _api_prefix() -> str:
+    """Префикс env-переменных активного API-провайдера."""
+    provider = _env("LLM_PROVIDER", "custom").strip().lower()
+    if provider == "groq":
+        return "GROQ"
+    if provider in ("custom", "api", "openai"):
+        return "LLM_API"
+    return "OPENROUTER"
+
+
+def _api_env_name(name: str) -> str:
+    """Имя переменной провайдера: GROQ_*, OPENROUTER_* или LLM_/LLM_API_*."""
+    prefix = _api_prefix()
+    if prefix == "LLM_API":
+        return {
+            "BASE_URL": "LLM_API_BASE_URL",
+            "API_KEY": "LLM_API_KEY",
+            "MODEL": "LLM_MODEL",
+            "MODEL_EXTRACT": "LLM_MODEL_EXTRACT",
+            "MODEL_GRADER": "LLM_MODEL_GRADER",
+        }.get(name, f"LLM_API_{name}")
+    return f"{prefix}_{name}"
 
 
 def _set_generator_model(model: str) -> None:
     """Подменить модель генерации до импорта LLM_app.llm (он читает env)."""
     if not model:
         return
-    os.environ["MODEL"] = model
-    if _is_api_provider(_env("LLM_PROVIDER", "ollama")):
-        os.environ["OPENROUTER_MODEL"] = model
-        os.environ["OPENROUTER_MODEL_EXTRACT"] = model
-        os.environ["OPENROUTER_MODEL_GRADER"] = model
+    for name in ("MODEL", "MODEL_EXTRACT", "MODEL_GRADER"):
+        os.environ[_api_env_name(name)] = model
     print(f">>> EVAL: генератор = {model}")
 
 
@@ -289,6 +312,13 @@ async def _run_judge(
 ) -> dict[str, JudgeScores]:
     if args.no_judge:
         return {}
+    if not args.judge_model:
+        print(
+            ">>> EVAL: не задана модель судьи (EVAL_JUDGE_MODEL или --judge-model) — "
+            "стадия judge пропущена",
+            flush=True,
+        )
+        return {}
 
     path = out / f"judge-{run_id}.jsonl"
     judges = _load_judges(path) if args.resume else {}
@@ -299,14 +329,25 @@ async def _run_judge(
         return judges
 
     api_url = args.judge_api_url
+    prefix = _api_prefix()
+    base_default = {
+        "GROQ": "https://api.groq.com/openai/v1",
+        "LLM_API": "",
+    }.get(prefix, "https://openrouter.ai/api/v1")
+    base = _env(_api_env_name("BASE_URL"), base_default).rstrip("/")
     if not api_url:
-        base = _env("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
-        api_url = base + "/chat/completions"
-    # Ключ OpenRouter — fallback только для OpenRouter-endpoint. Иначе
-    # Google/другой провайдер получил бы чужой ключ и вернул невнятный 401.
+        api_url = (base + "/chat/completions") if base else ""
+    # Ключ — fallback только для собственного endpoint. Иначе Google/другой
+    # провайдер получил бы чужой ключ и вернул невнятный 401.
+    # OpenRouter-судья используется и при генераторе на custom/Groq, поэтому
+    # openrouter.ai проверяется отдельно, а не через base генератора.
     api_key = args.judge_api_key
     if not api_key and "openrouter.ai" in api_url:
         api_key = _env("OPENROUTER_API_KEY", "") or _env("openrouter_api_key", "")
+    if not api_key:
+        base_host = base.split("//")[-1].split("/")[0]
+        if base_host and base_host in api_url:
+            api_key = _env(_api_env_name("API_KEY"), "")
 
     judge = Judge(
         model=args.judge_model,
@@ -323,6 +364,8 @@ async def _run_judge(
     )
     case_by_id = {case.id: case for case in cases}
     total = len(results)
+    interval = max(0.0, args.judge_min_interval)
+    last_call_at = 0.0
 
     print(">>> EVAL: проверяю доступность судьи ...", flush=True)
     error = await judge.ping()
@@ -349,12 +392,18 @@ async def _run_judge(
             continue
 
         print(f">>> EVAL [{index}/{total}] judge {result.case_id} ...", flush=True)
+        if last_call_at and interval:
+            wait = interval - (time.monotonic() - last_call_at)
+            if wait > 0:
+                print(f">>> JUDGE: пауза {wait:.0f} с (free ~3/мин)", flush=True)
+                await asyncio.sleep(wait)
         scores = await judge.score(
             question=last.question,
             context=_context_from_trace(last),
             answer=last.answer,
             web_context=last.web_context,
         )
+        last_call_at = time.monotonic()
         judges[result.case_id] = scores
         _append_jsonl(path, {"case_id": result.case_id, **scores.as_dict()})
         print(
@@ -392,11 +441,7 @@ async def _main(args: argparse.Namespace) -> int:
     # подписаться на LangChain/LangGraph.
     init_tracing(project_name=_env("EVAL_PHOENIX_PROJECT", "drug-llm-eval"))
 
-    generator_model = args.generator_model or (
-        _env("OPENROUTER_MODEL", "")
-        if _is_api_provider(_env("LLM_PROVIDER", "ollama"))
-        else _env("MODEL", "qwen3:1.7b-t4")
-    )
+    generator_model = args.generator_model or _env(_api_env_name("MODEL"), "")
 
     started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     results = await _run_generation(args, cases, out, run_id)
@@ -417,7 +462,7 @@ async def _main(args: argparse.Namespace) -> int:
         scores_by_case=scores_by_case,
         judges=judges,
         generator_model=generator_model,
-        judge_model="—" if args.no_judge else args.judge_model,
+        judge_model="—" if args.no_judge or not args.judge_model else args.judge_model,
         started_at=started_at,
     )
     report_path, summary_path = write_report(

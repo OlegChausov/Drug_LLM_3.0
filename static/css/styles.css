@@ -233,27 +233,51 @@ header {
             margin: 16px 0;
         }
 
-        /* ======================== TYPING INDICATOR ======================== */
-        .typing-indicator {
-            display: inline-flex;
-            gap: 4px;
+        /* ======================== THINKING PENDULUM ======================== */
+        .thinking-pendulum {
+            display: flex;
             align-items: center;
-            padding: 4px 0;
+            gap: 10px;
+            padding: 3px 0;
         }
-        .typing-indicator span {
-            width: 8px;
+        .pendulum-track {
+            position: relative;
+            width: 110px;
+            height: 10px;
+            border-radius: 999px;
+            background: linear-gradient(90deg, #eef0f8 0%, #e7e9f5 50%, #eef0f8 100%);
+            box-shadow: inset 0 1px 2px rgba(102, 126, 234, 0.12);
+            overflow: hidden;
+            flex-shrink: 0;
+        }
+        .pendulum-dot {
+            position: absolute;
+            top: 1px;
+            left: 0;
+            width: 26px;
             height: 8px;
-            border-radius: 50%;
-            background: #c0c4cc;
-            animation: typing 1.4s infinite ease-in-out;
+            border-radius: 999px;
+            background: linear-gradient(90deg, #b8a7f2 0%, #667eea 60%, #5568d3 100%);
+            box-shadow: 0 0 10px rgba(102, 126, 234, 0.55);
+            animation: pendulum 1.5s ease-in-out infinite;
+            will-change: transform;
         }
-        .typing-indicator span:nth-child(1) { animation-delay: 0s; }
-        .typing-indicator span:nth-child(2) { animation-delay: 0.2s; }
-        .typing-indicator span:nth-child(3) { animation-delay: 0.4s; }
-
-        @keyframes typing {
-            0%, 60%, 100% { transform: scale(1); opacity: 0.4; }
-            30% { transform: scale(1.2); opacity: 1; }
+        @keyframes pendulum {
+            0%, 100% { transform: translateX(0); }
+            50%      { transform: translateX(84px); }
+        }
+        .thinking-label {
+            font-size: 13px;
+            color: #7a8199;
+            letter-spacing: 0.01em;
+            animation: thinkingPulse 1.5s ease-in-out infinite;
+        }
+        @keyframes thinkingPulse {
+            0%, 100% { opacity: 0.55; }
+            50%      { opacity: 1; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .pendulum-dot, .thinking-label { animation: none; }
         }
 
         /* ======================== COPY BUTTON ======================== */

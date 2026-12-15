@@ -13,7 +13,7 @@ Phoenix / OpenTelemetry tracing для пайплайна.
 Что включает `PHOENIX_ENABLED=1`:
     * `phoenix.otel.register(...)` — OTLP-экспорт в Phoenix;
     * `auto_instrument=True` — OpenInference сам оборачивает LangChain/
-      LangGraph-вызовы (включая ChatOllama и токены);
+      LangGraph-вызовы (включая ChatOpenAI и токены);
     * ручные спаны `node.*` вокруг узлов графа — чтобы в UI были видны
       вердикт градера, поисковый запрос, число чанков и т.п.
 
@@ -113,15 +113,7 @@ class UsageCallbackHandler(BaseCallbackHandler):  # type: ignore[misc]
         output_tokens = 0
         for batch in getattr(response, "generations", None) or []:
             for generation in batch:
-                info = getattr(generation, "generation_info", None) or {}
-                prompt_eval = int(info.get("prompt_eval_count") or 0)
-                eval_count = int(info.get("eval_count") or 0)
-                if prompt_eval or eval_count:
-                    # Ollama: токены лежат в generation_info.
-                    input_tokens += prompt_eval
-                    output_tokens += eval_count
-                    continue
-                # OpenAI/OpenRouter: LangChain кладёт usage в message.
+                # OpenAI-совместимые API: LangChain кладёт usage в message.
                 meta = getattr(
                     getattr(generation, "message", None), "usage_metadata", None
                 )
@@ -229,27 +221,40 @@ def init_tracing(project_name: str | None = None) -> bool:
     )
     project = project_name or os.getenv("PHOENIX_PROJECT_NAME", "drug-llm")
 
-    # На CPU-машине Phoenix в Docker отвечает медленнее, когда Ollama занимает
-    # все ядра, и дефолтные 30 с на экспорт пачки истекают («Failed to export
-    # spans batch due to timeout»). Данные всё равно досылаются на shutdown,
-    # но поднимаем таймаут, чтобы не терять промежуточные спаны. Пользователь
-    # может переопределить стандартной переменной OTel.
+    # Таймаут экспорта увеличен на случай медленного CPU: дефолтные 30 с
+    # могут истекать при экспорте большой пачки спанов. Пользователь может
+    # переопределить стандартной переменной OTel.
     os.environ.setdefault("OTEL_BSP_EXPORT_TIMEOUT", "60000")
 
     try:
         # Phoenix в Docker слушает OTLP по HTTP на 6006, поэтому транспорт
         # задаём явно: иначе `register` берёт gRPC и стучится не в тот порт.
         # batch=True — не держать запрос пользователя на экспорте спанов.
+        #
+        # auto_instrument=True включает ВСЁ, включая FastAPI/Starlette: тогда
+        # в проекте появляются спаны GET /ui_lg, /static/* и 404 — они не про
+        # качество ответа и только зашумливают дашборд. По умолчанию оставляем
+        # только LangChain (спаны LLM), а turn/node.* создаём сами через span().
+        instrument_http = _env_bool("PHOENIX_INSTRUMENT_HTTP", False)
         provider = register(
             project_name=project,
             endpoint=endpoint,
             protocol="http/protobuf",
             batch=True,
-            auto_instrument=True,
+            auto_instrument=instrument_http,
         )
     except Exception as exc:  # noqa: BLE001
         print(f">>> PHOENIX: register не удался ({endpoint}): {exc}")
         return False
+
+    if not instrument_http:
+        try:
+            from openinference.instrumentation.langchain import LangChainInstrumentor
+
+            LangChainInstrumentor().instrument(tracer_provider=provider)
+            print(">>> PHOENIX: HTTP-спаны выключены (PHOENIX_INSTRUMENT_HTTP=0)")
+        except Exception as exc:  # noqa: BLE001
+            print(f">>> PHOENIX: LangChain-инструментация недоступна: {exc}")
 
     _PROVIDER = provider
     _TRACER = trace.get_tracer("drug_llm")
@@ -401,7 +406,7 @@ def traced(name: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
 def record_llm_usage(response: Any, role: str = "llm") -> None:
     """Записать токены из ответа LangChain в текущий спан.
 
-    OpenInference обычно делает это сам, но `usage_metadata` у ChatOllama
+    OpenInference обычно делает это сам, но `usage_metadata` у ChatOpenAI
     зависит от версии. Дублирование дешёвое: атрибуты видны на спане узла.
     """
     if not _ENABLED or trace is None:

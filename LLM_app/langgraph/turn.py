@@ -28,6 +28,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from LLM_app.llm import request_slot
@@ -49,6 +50,9 @@ class TurnResult:
     outcome: Outcome
     answer: AssistantMessage | None
     reply: str
+    # True, если финальный потоковый ответ (#9) уже отправлен клиенту
+    # по мере генерации — worker'у не нужно повторно слать reply.
+    streamed: bool = False
 
 
 def _close_open_turn(session: Context) -> None:
@@ -85,11 +89,18 @@ def reply_for(result: TurnState) -> str:
     return REPLY_NO_ANSWER
 
 
-async def run_turn(session: Context, question: str) -> TurnResult:
+async def run_turn(
+    session: Context,
+    question: str,
+    on_chunk: Callable[[str], Awaitable[None]] | None = None,
+) -> TurnResult:
     """Провести один вопрос по графу и закрыть ход в журнале #3.
 
     Корневой спан `turn` — граница запроса для Phoenix: к нему цепляются
     спаны узлов #1–#9, а outcome и длина ответа пишутся сюда.
+
+    `on_chunk` передаётся в граф для потоковой финальной генерации #9
+    (WebSocket-сессия). Без него (eval) граф работает как раньше.
     """
     with span(
         "turn",
@@ -98,20 +109,26 @@ async def run_turn(session: Context, question: str) -> TurnResult:
             "session.messages": len(session),
         },
     ) as current:
-        result = await _run_turn(session, question)
+        result = await _run_turn(session, question, on_chunk)
         current.set_attribute("turn.outcome", result.outcome)
         current.set_attribute("turn.reply_chars", len(result.reply))
+        current.set_attribute("turn.streamed", result.streamed)
         current.set_attribute("session.messages_after", len(session))
         return result
 
 
-async def _run_turn(session: Context, question: str) -> TurnResult:
+async def _run_turn(
+    session: Context,
+    question: str,
+    on_chunk: Callable[[str], Awaitable[None]] | None = None,
+) -> TurnResult:
     label = question[:8] or "req"
     try:
         async with request_slot(label):
-            result: TurnState = await TURN_GRAPH.ainvoke(
-                {"question": question, "session": session}
-            )
+            payload: TurnState = {"question": question, "session": session}
+            if on_chunk is not None:
+                payload["on_chunk"] = on_chunk
+            result: TurnState = await TURN_GRAPH.ainvoke(payload)
     except asyncio.CancelledError:
         # Отмена — штатное завершение WebSocket-сессии: ход всё равно
         # нужно закрыть, иначе журнал останется в «вопросе без ответа».
@@ -140,6 +157,7 @@ async def _run_turn(session: Context, question: str) -> TurnResult:
         outcome=result.get("outcome", "failed"),
         answer=answer,
         reply=reply_for(result),
+        streamed=bool(result.get("streamed", False)),
     )
 
 

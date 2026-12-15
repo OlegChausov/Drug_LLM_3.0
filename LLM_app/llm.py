@@ -1,54 +1,36 @@
 # LLM_app/llm.py
 
 """
-Единая точка создания ChatOllama для всех ролей: main / extract / grader.
+Единая точка создания модели для всех ролей: main / extract / grader.
 
-Почему именно так (критично для CPU-only и малой RAM):
+Все роли ходят в OpenAI-совместимый API через ChatOpenAI. Провайдер
+выбирается строкой `LLM_PROVIDER` в .env:
 
-1. Ollama держит в памяти ОДНУ загруженную копию на ИМЯ модели. Три роли с
-   одинаковым именем (MODEL=qwen3:1.7b-t4) — это один процесс `ollama runner`,
-   а не три. Разные имена — это разные копии: MODEL=qwen2.5:7b плюс
-   MODEL_GRADER по умолчанию qwen3:1.7b-t4 = 2 модели в RAM (~7 ГБ RSS) и лишние
-   10-30 с на загрузку с диска при каждом переключении.
-   Поэтому MODEL_EXTRACT и MODEL_GRADER по умолчанию НАСЛЕДУЮТ MODEL.
+  * openrouter — OpenRouter (OPENROUTER_*);
+  * groq       — Groq (GROQ_*);
+  * custom     — любой OpenAI-совместимый endpoint (LLM_API_* / LLM_MODEL*).
 
-2. num_ctx ОДИН на все роли. Ollama переиспользует раннер с учётом num_ctx:
-   если главная генерация просит 8192, а разбор вопроса — 4096, модель выгружается и
-   загружается заново на каждом переключении (на CPU — десятки секунд).
-   Роли различаются только num_predict (длина ответа) — это runtime-опция,
-   она раннер не перезагружает.
-
-3. KV-cache — главный пожиратель RAM. Для qwen3:1.7b-t4 это ~150 КБ на токен
-   контекста (f16): 4096 ≈ 0.6 ГБ, 8192 ≈ 1.2 ГБ, 32768 ≈ 4.8 ГБ.
-   На машине без GPU 4096 — разумный потолок.
-
-4. Думающие модели (qwen3, qwq, deepseek-r1) тратят токены на рассуждения.
-   Для qwen3 `think=false` НЕ убирает рассуждения: Ollama оставляет их в
-   `content`, и пользователь видит монолог «Хм, пользователь спрашивает…».
-   `think=true` наоборот отделяет рассуждения в отдельное поле, а `content`
-   содержит только готовый ответ. Поэтому основной модели рассуждения
-   ВКЛЮЧЕНЫ (`LLM_THINK=1` по умолчанию), а #1/#5 (короткий JSON) — всегда
-   с `reasoning=False`: там рассуждения только съедают лимит токенов.
+Длина ответа задаётся `max_tokens` (с явным лимитом на роль или через
+множитель `LLM_API_PREDICT_MULTIPLIER`). RAG-эмбеддинги считаются локально
+и к провайдеру LLM не относятся.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import os
-import re
 from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
-from langchain_ollama import ChatOllama
 
+from .net import httpx_transport_kwargs
 from .observability import UsageCallbackHandler
 
 # override=True: .env — источник истины. Иначе унаследованные от родительского
 # процесса старые значения (например, отозванный OPENROUTER_API_KEY) не
 # перекрываются и приводят к 401, хотя в .env лежит валидный ключ.
 load_dotenv(override=True)
-
-OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
 
 
 def _env_int(name: str, default: int) -> int:
@@ -65,25 +47,60 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
-# --- Модели: по умолчанию одна на все роли (см. п.1 в docstring) ---
-MODEL = os.getenv("MODEL", "qwen3:1.7b-t4")
-MODEL_EXTRACT = os.getenv("MODEL_EXTRACT") or MODEL
-MODEL_GRADER = os.getenv("MODEL_GRADER") or MODEL
-
 # --- Провайдер LLM -----------------------------------------------------------
-# ollama (локально) | openrouter (OpenAI-совместимый API).
-# Переключение одной строкой в .env: LLM_PROVIDER=openrouter.
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama").strip().lower()
+# openrouter    — OpenAI-совместимый API OpenRouter;
+# groq          — OpenAI-совместимый API Groq;
+# custom        — любой OpenAI-совместимый endpoint (DeepSeek, Mistral,
+#                 Cerebras, Together, self-hosted vLLM и т.п.).
+# Переключение одной строкой в .env: LLM_PROVIDER=custom.
+#
+# Адрес/ключ/модели вынесены в LLM_API_BASE_URL, LLM_API_KEY, LLM_MODEL*,
+# поэтому смена API-провайдера не требует правок кода. У openrouter/groq
+# остаются свои префиксы переменных.
+LLM_PROVIDER = (os.getenv("LLM_PROVIDER") or "custom").strip().lower()
 
-OPENROUTER_BASE_URL = os.getenv(
-    "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
-).rstrip("/")
-OPENROUTER_API_KEY = (
-    os.getenv("OPENROUTER_API_KEY") or os.getenv("openrouter_api_key") or ""
+_API_PREFIX = {
+    "groq": "GROQ",
+    "openrouter": "OPENROUTER",
+}.get(LLM_PROVIDER, "LLM_API")
+
+_API_DEFAULTS = {
+    "groq": ("https://api.groq.com/openai/v1", "llama-3.3-70b-versatile"),
+    "openrouter": ("https://openrouter.ai/api/v1", "nvidia/nemotron-3.5-super-vl:free"),
+}
+_API_DEFAULT_BASE, _API_DEFAULT_MODEL = _API_DEFAULTS.get(
+    LLM_PROVIDER, ("", "")
 )
-OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL") or "nvidia/nemotron-3.5-super-vl:free"
-OPENROUTER_MODEL_EXTRACT = os.getenv("OPENROUTER_MODEL_EXTRACT") or OPENROUTER_MODEL
-OPENROUTER_MODEL_GRADER = os.getenv("OPENROUTER_MODEL_GRADER") or OPENROUTER_MODEL
+
+# Для custom имена переменных не "<PREFIX>_MODEL", а короткие LLM_MODEL*.
+_CUSTOM_ENV_NAMES = {
+    "BASE_URL": "LLM_API_BASE_URL",
+    "API_KEY": "LLM_API_KEY",
+    "MODEL": "LLM_MODEL",
+    "MODEL_EXTRACT": "LLM_MODEL_EXTRACT",
+    "MODEL_GRADER": "LLM_MODEL_GRADER",
+}
+
+
+def _api_env(name: str, default: str = "") -> str:
+    """Переменная активного API-провайдера (GROQ_*, OPENROUTER_* или LLM_*)."""
+    if _API_PREFIX == "LLM_API":
+        env_name = _CUSTOM_ENV_NAMES.get(name, f"LLM_API_{name}")
+    else:
+        env_name = f"{_API_PREFIX}_{name}"
+    return os.getenv(env_name) or default
+
+
+API_BASE_URL = _api_env("BASE_URL", _API_DEFAULT_BASE).rstrip("/")
+API_KEY = _api_env("API_KEY") or (
+    # Старое написание openrouter_api_key встречается в чужих .env.
+    (os.getenv("OPENROUTER_API_KEY") or os.getenv("openrouter_api_key") or "")
+    if _API_PREFIX == "OPENROUTER"
+    else ""
+)
+API_MODEL = _api_env("MODEL", _API_DEFAULT_MODEL)
+API_MODEL_EXTRACT = _api_env("MODEL_EXTRACT") or API_MODEL
+API_MODEL_GRADER = _api_env("MODEL_GRADER") or API_MODEL
 
 # response_format=json_object для API. Некоторые free-модели его не
 # поддерживают — тогда LLM_API_JSON_MODE=0, а парсеры (#1/#5) уже терпимы
@@ -98,17 +115,20 @@ API_MAX_RETRIES = _env_int("LLM_API_MAX_RETRIES", 3)
 API_TEMPERATURE = _env_float("LLM_API_TEMPERATURE", 0.2)
 # Reasoning-модели (Nemotron и т.п.) тратят max_tokens на «размышления»,
 # поэтому для API бюджет умножается. Точные значения можно задать явно:
-# OPENROUTER_MAX_TOKENS / _EXTRACT / _GRADER.
+# <PROVIDER>_MAX_TOKENS / _EXTRACT / _GRADER.
 API_PREDICT_MULTIPLIER = _env_float("LLM_API_PREDICT_MULTIPLIER", 6.0)
+
+# Базовые лимиты ролей, если явный *_MAX_TOKENS не задан.
+_DEFAULT_NUM_PREDICT = {"main": 1500, "extract": 300, "grader": 200}
 
 
 def _api_max_tokens(role: str, num_predict: int) -> int:
     role_env = {
-        "extract": "OPENROUTER_MAX_TOKENS_EXTRACT",
-        "grader": "OPENROUTER_MAX_TOKENS_GRADER",
+        "extract": f"{_API_PREFIX}_MAX_TOKENS_EXTRACT",
+        "grader": f"{_API_PREFIX}_MAX_TOKENS_GRADER",
     }.get(role)
     override = (os.getenv(role_env) if role_env else None) or os.getenv(
-        "OPENROUTER_MAX_TOKENS"
+        f"{_API_PREFIX}_MAX_TOKENS"
     )
     if override:
         try:
@@ -120,151 +140,44 @@ def _api_max_tokens(role: str, num_predict: int) -> int:
     return max(num_predict, int(num_predict * API_PREDICT_MULTIPLIER))
 
 
-def _api_provider() -> bool:
-    return LLM_PROVIDER in ("openrouter", "openai", "api")
+def _api_extra_body(role: str) -> dict:
+    """Доп. поля тела запроса: LLM_API_EXTRA_BODY_<ROLE> или LLM_API_EXTRA_BODY.
 
-# --- Общий контекст для всех ролей (см. п.2 в docstring) ---
-NUM_CTX = _env_int("LLM_NUM_CTX", 4096)
-
-MAIN_NUM_PREDICT = _env_int("LLM_NUM_PREDICT", 1500)    # основной ответ
-EXTRACT_NUM_PREDICT = _env_int("EXTRACT_NUM_PREDICT", 300)  # JSON-ответ разбора вопроса
-GRADER_NUM_PREDICT = _env_int("GRADER_NUM_PREDICT", 200)  # JSON-вердикт градера
-
-# Сколько держать модель в памяти между запросами ("0" — выгружать сразу).
-KEEP_ALIVE = os.getenv("OLLAMA_KEEP_ALIVE", "30m")
-
-# Рассуждения думающих моделей.
-# 1 — модель думает «про себя»: Ollama отдаёт рассуждения отдельным полем,
-#     а content содержит только готовый ответ.
-# 0 — попытка выключить рассуждения. Для qwen3 это НЕ работает: монолог
-#     остаётся в content и уходит пользователю. Оставлено для моделей,
-#     которые действительно умеют выключать thinking.
-THINK = str(os.getenv("LLM_THINK", "1")).strip().lower() in ("1", "true", "yes", "on")
-
-# Модели, у которых Ollama поддерживает флаг `think`.
-_THINKING_HINTS = ("qwen3", "qwq", "deepseek-r1", "magistral")
-
-# В разных версиях langchain-ollama набор параметров ChatOllama отличается,
-# поэтому неподдержанные ключи отбрасываем, а не падаем с TypeError.
-#
-# Интроспекция ChatOllama.model_fields — НЕ контракт конструктора: поля
-# pydantic-модели описывают модель, а не аргументы __init__ (поле может
-# переехать в alias или быть переименовано в новой версии пакета). Поэтому
-# фильтрация по model_fields может и выбросить рабочий параметр, и пропустить
-# нерабочий — а тогда ChatOllama(**kwargs) падает уже ПОСЛЕ фильтра.
-# Единственный достоверный источник правды — сам конструктор: пробуем полный
-# набор kwargs, а на ошибке убираем конкретный ключ (по имени из ошибки) и
-# повторяем. Ошибку ловим как (TypeError, ValueError): pydantic v2 на лишние
-# поля отвечает ValidationError, а он — наследник ValueError, не TypeError.
-_UNEXPECTED_KEY_RE = re.compile(r"unexpected keyword argument '([^']+)'")
-
-
-def _rejected_kwargs(exc: BaseException) -> set[str]:
-    """Имена kwargs, которые конструктор не принял (по структуре/тексту ошибки)."""
-    names: set[str] = set()
-
-    errors = getattr(exc, "errors", None)          # pydantic.ValidationError
-    if callable(errors):
-        try:
-            for err in errors():
-                if "extra_forbidden" in str(err.get("type", "")):
-                    loc = err.get("loc") or ()
-                    if loc:
-                        names.add(str(loc[0]))
-        except Exception:                          # noqa: BLE001 — только диагностика
-            pass
-
-    match = _UNEXPECTED_KEY_RE.search(str(exc))    # TypeError от __init__
-    if match:
-        names.add(match.group(1))
-    return names
-
-
-def _build_chat_ollama(kwargs: dict, role: str) -> ChatOllama:
+    JSON-объект для провайдерских расширений, которых нет в стандартном
+    OpenAI-протоколе: режим мышления DeepSeek
+    ({"thinking": {"type": "disabled"}} или {"reasoning_effort": "low"}),
+    reasoning у OpenRouter и т.п. Пустое значение — ничего не отправляем.
     """
-    ChatOllama(**kwargs) с отбрасыванием ТОЛЬКО отвергнутых ключей.
-
-    Прежний каскад «полный → без вкусовых → минимум» при одном плохом ключе
-    терял num_ctx/num_predict/keep_alive целиком, то есть молча ронял
-    настройки памяти и длины ответа. Здесь каждый ключ отбрасывается
-    индивидуально и только после того, как конструктор его отверг.
-    """
-    remaining = dict(kwargs)
-    for _ in range(len(remaining) + 1):
-        try:
-            return ChatOllama(**remaining)
-        except (TypeError, ValueError) as exc:
-            rejected = _rejected_kwargs(exc) & set(remaining)
-            if not rejected:
-                # Не смогли опознать ключ (ошибка не про лишний аргумент) —
-                # дальнейшее выкидывание параметров бессмысленно.
-                print(f">>> LLM({role}): ChatOllama отверг {sorted(remaining)}: {exc}")
-                break
-            for key in sorted(rejected):
-                remaining.pop(key, None)
-            print(
-                f">>> LLM({role}): параметры не поддержаны langchain-ollama: "
-                f"{sorted(rejected)} — пропущены"
-            )
-
-    # Последний шанс: то, без чего объект бессмыслен. Если и это не вышло —
-    # падаем громко: тихо вернуть «почти рабочий» LLM хуже, чем не стартовать.
-    model = kwargs.get("model")
-    for fallback in ({"model": model, "base_url": OLLAMA_BASE_URL}, {"model": model}):
-        try:
-            return ChatOllama(**fallback)
-        except (TypeError, ValueError) as exc:
-            print(f">>> LLM({role}): ChatOllama({sorted(fallback)}) не создан: {exc}")
-    raise RuntimeError(f"LLM({role}): не удалось создать ChatOllama")
-
-
-def _is_thinking_model(name: str) -> bool:
-    n = (name or "").lower()
-    return any(h in n for h in _THINKING_HINTS)
-
-
-def _make_ollama_llm(
-    model: str,
-    *,
-    num_predict: int,
-    json_mode: bool = False,
-    temperature: float | None = None,
-    reasoning: bool | None = None,
-    role: str = "llm",
-) -> ChatOllama:
-    kwargs: dict = {
-        "model": model,
-        "base_url": OLLAMA_BASE_URL,
-        "num_ctx": NUM_CTX,
-        "num_predict": num_predict,
-        "keep_alive": KEEP_ALIVE,
-        # В обычном приложении обработчик молчит; eval включает сборщик
-        # токенов на время кейса (observability.collect_tokens).
-        "callbacks": [UsageCallbackHandler()],
-    }
-    if json_mode:
-        kwargs["format"] = "json"
-    if temperature is not None:
-        kwargs["temperature"] = temperature
-    # Флаг передаём только думающим моделям: qwen2.5/phi3 его не поддерживают.
-    if reasoning is not None and _is_thinking_model(model):
-        kwargs["reasoning"] = reasoning       # Ollama: think=true/false
-
-    mode = "—" if reasoning is None else ("on" if reasoning else "off")
-    print(
-        f">>> LLM({role}): model={model} num_ctx={NUM_CTX} "
-        f"num_predict={num_predict} think={mode}"
-    )
-
-    return _build_chat_ollama(kwargs, role)
+    raw = (
+        os.getenv(f"LLM_API_EXTRA_BODY_{role.upper()}")
+        or os.getenv("LLM_API_EXTRA_BODY")
+        or ""
+    ).strip()
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        print(
+            f">>> LLM({role}): LLM_API_EXTRA_BODY* — не JSON, поле пропущено: "
+            f"{raw[:60]}"
+        )
+        return {}
+    if not isinstance(data, dict):
+        print(
+            f">>> LLM({role}): LLM_API_EXTRA_BODY* должен быть JSON-объектом, "
+            f"получено {type(data).__name__} — пропущено"
+        )
+        return {}
+    return data
 
 
 def _api_model_for(role: str) -> str:
     if role == "extract":
-        return OPENROUTER_MODEL_EXTRACT
+        return API_MODEL_EXTRACT
     if role == "grader":
-        return OPENROUTER_MODEL_GRADER
-    return OPENROUTER_MODEL
+        return API_MODEL_GRADER
+    return API_MODEL
 
 
 def _make_api_llm(
@@ -275,53 +188,95 @@ def _make_api_llm(
     temperature: float | None = None,
     role: str = "llm",
 ):
-    """Модель через OpenAI-совместимый API (OpenRouter).
+    """Модель через OpenAI-совместимый API (OpenRouter / Groq / custom).
 
-    Отличия от Ollama: нет num_ctx/keep_alive/think (контекст и KV-cache не
-    наши), длина ответа — max_tokens. JSON-режим задаётся response_format;
+    Длина ответа — `max_tokens`. JSON-режим задаётся через response_format;
     если модель его не поддерживает, включается LLM_API_JSON_MODE=0.
     """
     try:
         from langchain_openai import ChatOpenAI
     except Exception as exc:  # noqa: BLE001
         raise RuntimeError(
-            "LLM_PROVIDER=openrouter, но пакет langchain-openai не установлен. "
+            f"LLM_PROVIDER={LLM_PROVIDER}, но пакет langchain-openai не установлен. "
             "Установите: pip install -r requirements.txt"
         ) from exc
 
-    if not OPENROUTER_API_KEY:
+    if not API_KEY:
+        key_hint = (
+            "LLM_API_KEY"
+            if _API_PREFIX == "LLM_API"
+            else f"{_API_PREFIX}_API_KEY"
+        )
         raise RuntimeError(
-            "LLM_PROVIDER=openrouter, но не задан OPENROUTER_API_KEY "
-            "(или openrouter_api_key) в .env"
+            f"LLM_PROVIDER={LLM_PROVIDER}, но не задан {key_hint} в .env"
+            + (
+                " (или openrouter_api_key)"
+                if _API_PREFIX == "OPENROUTER"
+                else ""
+            )
+        )
+    if not API_BASE_URL:
+        raise RuntimeError(
+            f"LLM_PROVIDER={LLM_PROVIDER}, но не задан LLM_API_BASE_URL в .env "
+            "(например https://api.deepseek.com/v1)"
         )
 
     max_tokens = _api_max_tokens(role, num_predict)
     kwargs: dict = {
         "model": model,
-        "base_url": OPENROUTER_BASE_URL,
-        "api_key": OPENROUTER_API_KEY,
+        "base_url": API_BASE_URL,
+        "api_key": API_KEY,
         "max_tokens": max_tokens,
         "temperature": API_TEMPERATURE if temperature is None else temperature,
         "max_retries": API_MAX_RETRIES,
         "callbacks": [UsageCallbackHandler()],
     }
+    # extra_body уходит в тело запроса как есть: там и response_format, и
+    # провайдерские расширения (режим мышления). Именно extra_body, а не
+    # model_kwargs: langchain ругается, когда стандартное поле вроде
+    # reasoning_effort приходит через model_kwargs.
+    body: dict = dict(_api_extra_body(role))
     if json_mode and API_JSON_MODE:
-        kwargs["model_kwargs"] = {"response_format": {"type": "json_object"}}
+        body["response_format"] = {"type": "json_object"}
+    if body:
+        kwargs["extra_body"] = body
 
-    # OpenRouter рекомендует (не требует) атрибуцию приложения.
+    # OpenRouter рекомендует (не требует) атрибуцию приложения. Чужим
+    # провайдерам (Groq) такие заголовки не нужны.
     headers: dict[str, str] = {}
-    site = os.getenv("OPENROUTER_SITE_URL")
-    app_name = os.getenv("OPENROUTER_APP_NAME")
-    if site:
-        headers["HTTP-Referer"] = site
-    if app_name:
-        headers["X-Title"] = app_name
+    if _API_PREFIX == "OPENROUTER":
+        site = os.getenv("OPENROUTER_SITE_URL")
+        app_name = os.getenv("OPENROUTER_APP_NAME")
+        if site:
+            headers["HTTP-Referer"] = site
+        if app_name:
+            headers["X-Title"] = app_name
     if headers:
         kwargs["default_headers"] = headers
 
+    # httpx-клиенты, которые langchain-openai передаёт в openai SDK. Нужны,
+    # чтобы принудительно ходить по IPv4, когда IPv6-маршрут есть, но не
+    # работает (см. LLM_app/net.py): иначе каждый вызов +21 с таймаута.
+    transport_kwargs = httpx_transport_kwargs()
+    if transport_kwargs:
+        try:
+            import httpx
+
+            kwargs["http_client"] = httpx.Client(
+                transport=httpx.HTTPTransport(**transport_kwargs)
+            )
+            kwargs["http_async_client"] = httpx.AsyncClient(
+                transport=httpx.AsyncHTTPTransport(**transport_kwargs)
+            )
+        except Exception as exc:  # noqa: BLE001 — не критично, работаем как раньше
+            print(f">>> LLM({role}): IPv4-транспорт не создан: {exc}")
+            kwargs.pop("http_client", None)
+            kwargs.pop("http_async_client", None)
+
     print(
-        f">>> LLM({role}): provider=openrouter model={model} "
+        f">>> LLM({role}): provider={LLM_PROVIDER} model={model} "
         f"max_tokens={max_tokens} json={json_mode and API_JSON_MODE}"
+        + (f" extra={sorted(body)}" if body else "")
     )
     try:
         return ChatOpenAI(**kwargs)
@@ -329,96 +284,52 @@ def _make_api_llm(
         # Старая/другая версия langchain-openai могла не принять какой-то
         # необязательный kwarg. Без модели работать нельзя, поэтому убираем
         # только необязательные вещи и пробуем ещё раз.
-        for key in ("model_kwargs", "default_headers"):
+        for key in ("http_client", "http_async_client", "extra_body", "default_headers"):
             if key in kwargs:
                 kwargs.pop(key)
                 print(f">>> LLM({role}): {key} не поддержан — пропущен ({exc})")
         return ChatOpenAI(**kwargs)
 
 
-def _make_llm(
-    model: str,
-    *,
-    num_predict: int,
-    json_mode: bool = False,
-    temperature: float | None = None,
-    reasoning: bool | None = None,
-    role: str = "llm",
-):
-    if _api_provider():
-        # Для API роль важнее переданного MODEL: у Ollama и OpenRouter разные
-        # пространства имён моделей.
-        return _make_api_llm(
-            _api_model_for(role),
-            num_predict=num_predict,
-            json_mode=json_mode,
-            temperature=temperature,
-            role=role,
-        )
-    return _make_ollama_llm(
-        model,
-        num_predict=num_predict,
-        json_mode=json_mode,
-        temperature=temperature,
-        reasoning=reasoning,
-        role=role,
-    )
-
-
-# --- Экземпляры на роль (объекты langchain, модель в Ollama — одна) ---
-# Основной модели рассуждения нужны: иначе qwen3 вываливает их в content.
-# #1/#5 — наоборот: у них JSON по шаблону, рассуждения только мешают.
-main_llm = _make_llm(
-    MODEL, num_predict=MAIN_NUM_PREDICT, reasoning=THINK, role="main",
+# --- Экземпляры на роль ---
+main_llm = _make_api_llm(
+    _api_model_for("main"),
+    num_predict=_DEFAULT_NUM_PREDICT["main"],
+    role="main",
 )
-extract_llm = _make_llm(
-    MODEL_EXTRACT, num_predict=EXTRACT_NUM_PREDICT, json_mode=True, temperature=0,
-    reasoning=False, role="extract",
+extract_llm = _make_api_llm(
+    _api_model_for("extract"),
+    num_predict=_DEFAULT_NUM_PREDICT["extract"],
+    json_mode=True,
+    temperature=0,
+    role="extract",
 )
-grader_llm = _make_llm(
-    MODEL_GRADER, num_predict=GRADER_NUM_PREDICT, json_mode=True,
-    temperature=0, reasoning=False, role="grader",
+grader_llm = _make_api_llm(
+    _api_model_for("grader"),
+    num_predict=_DEFAULT_NUM_PREDICT["grader"],
+    json_mode=True,
+    temperature=0,
+    role="grader",
 )
 
-if _api_provider():
-    MODELS_IN_USE = sorted(
-        {OPENROUTER_MODEL, OPENROUTER_MODEL_EXTRACT, OPENROUTER_MODEL_GRADER}
-    )
-    print(
-        f">>> LLM: provider=openrouter base={OPENROUTER_BASE_URL} "
-        f"models={MODELS_IN_USE}"
-    )
-else:
-    MODELS_IN_USE = sorted({MODEL, MODEL_EXTRACT, MODEL_GRADER})
-    if len(MODELS_IN_USE) > 1:
-        print(
-            f">>> LLM: ВНИМАНИЕ, в пайплайне больше одной модели: {MODELS_IN_USE}. "
-            f"Ollama будет держать их в памяти одновременно — на CPU и малой RAM "
-            f"это дорого. Задайте MODEL_EXTRACT/MODEL_GRADER пустыми, чтобы они "
-            f"наследовали MODEL."
-        )
+MODELS_IN_USE = sorted({API_MODEL, API_MODEL_EXTRACT, API_MODEL_GRADER})
+print(
+    f">>> LLM: provider={LLM_PROVIDER} base={API_BASE_URL} "
+    f"models={MODELS_IN_USE}"
+)
 
 
 # ---------------------------------------------------------------------------
 # Сериализация вызовов LLM — ДВА уровня
 #
-# Уровень 1 (llm_slot): «один LLM-ВЫЗОВ за раз».
-# На CPU параллельные вызовы не ускоряются: Ollama всё равно выполняет их
-# по очереди (OLLAMA_NUM_PARALLEL=1), но при этом держит несколько KV-cache
-# слотов. Семафор делает очередь честной и предсказуемой по памяти.
+# Уровень 1 (llm_slot): «один LLM-вызов за раз» при LLM_MAX_CONCURRENT=1.
 #
-# Уровень 2 (request_slot): «один ЗАПРОС за раз».
-# Запрос к пайплайну — это 3-5 LLM-вызовов (разбор вопроса → генерация → градер →
-# [веб] → генерация → градер), и между вызовами llm_slot отпускается.
-# Без второго уровня шаги двух одновременных пользователей перемешиваются:
-# суммарная работа та же, но любой шаг может встать за длинной генерацией
-# «чужого» запроса, и латентность каждого непредсказуема. request_slot
-# пропускает шаги одного запроса подряд (FIFO: кто раньше встал — тот раньше
-# прошёл целиком), не давая вклиниться чужому разбору/градеру.
+# Уровень 2 (request_slot): «один запрос за раз» при LLM_REQUESTS_CONCURRENT=1.
+# Запрос к пайплайну — это 3-5 LLM-вызовов (разбор вопроса → генерация →
+# градер → [веб] → генерация). request_slot пропускает шаги одного запроса
+# подряд (FIFO), не давая вклиниться чужому разбору/градеру.
 #
-# LLM_REQUESTS_CONCURRENT=0 отключает уровень 2 (остаётся только честная
-# очередь отдельных вызовов) — имеет смысл, если модель на GPU и вы хотите
-# максимальную утилизацию ценой рваной латентности.
+# LLM_REQUESTS_CONCURRENT=0 отключает уровень 2.
 # ---------------------------------------------------------------------------
 LLM_MAX_CONCURRENT = max(1, _env_int("LLM_MAX_CONCURRENT", 1))
 
@@ -450,16 +361,10 @@ def _req_sem() -> asyncio.Semaphore | None:
 
 @asynccontextmanager
 async def llm_slot(role: str = "llm"):
-    """
-    Один LLM-запрос за раз при LLM_MAX_CONCURRENT=1.
+    """Один LLM-запрос за раз при LLM_MAX_CONCURRENT=1.
 
-    Uvicorn обслуживает запросы конкурентно, поэтому без семафора разбор вопроса второго
-    пользователя стартовал бы во время генерации ответа первому: на CPU это
-    два раннера в памяти (если включён параллелизм Ollama) либо рваная
-    латентность из-за борьбы за ядра.
-
-    Границы: слот берётся на ОДИН вызов и отпускается между шагами пайплайна.
-    Упорядочивание шагов внутри запроса — задача request_slot.
+    Границы: слот берётся на ОДИН вызов и отпускается между шагами
+    пайплайна. Упорядочивание шагов внутри запроса — задача request_slot.
     """
     async with _sem():
         yield
@@ -467,18 +372,7 @@ async def llm_slot(role: str = "llm"):
 
 @asynccontextmanager
 async def request_slot(label: str = "req"):
-    """
-    Атомарность запроса: пока один запрос идёт по пайплайну, шаги другого ждут.
-
-    Оборачивает ВЕСЬ пайплайн (разбор вопроса → генерация → градер → [веб] → генерация →
-    градер), но не берёт при этом llm_slot: внутри по-прежнему «один вызов за
-    раз». Итог при LLM_REQUESTS_CONCURRENT=1: гарантируются обе границы —
-    «один запрос за раз» и «один LLM-вызов за раз»; второй клиент получает
-    полностью последовательное обслуживание, а не рваную латентность.
-
-    Долгие НЕ-LLM шаги (веб-поиск) под этим слотом тоже находятся — это
-    осознанно: иначе чужой разбор вопроса вклинивался бы между веб-поиском и второй
-    генерацией, и атомарность запроса терялась бы.
+    """Атомарность запроса: пока один запрос идёт по пайплайну, шаги другого ждут.
 
     Вызывать не вокруг отправки текста клиенту, а только вокруг вычислений:
     медленный WebSocket не должен держать очередь остальных запросов.

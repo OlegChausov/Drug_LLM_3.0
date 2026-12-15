@@ -1,4 +1,3 @@
-
         const ws = new WebSocket(`ws://${location.host}/ws_lg`);
 
         let lastLLMBlock = null;
@@ -11,40 +10,51 @@
         const promptInput = document.getElementById("prompt");
         const sendBtn = document.getElementById("send-btn");
 
+        const THINKING_HTML = `
+            <div class="thinking-pendulum" role="status" aria-label="Думаю…">
+                <span class="pendulum-track"><span class="pendulum-dot"></span></span>
+                <span class="thinking-label">Думаю…</span>
+            </div>`;
+
         // ========== РЕНДЕР MARKDOWN ==========
         function scheduleRender() {
             if (renderScheduled) return;
             renderScheduled = true;
             setTimeout(() => {
-                if (lastLLMBlock) {
+                if (lastLLMBlock && llmBuffer) {
                     lastLLMBlock.innerHTML = marked.parse(llmBuffer);
                     chat.scrollTop = chat.scrollHeight;
                 }
                 renderScheduled = false;
-            }, 100);
+            }, 60);
+        }
+
+        function createAssistantBlock() {
+            const block = document.createElement("div");
+            block.className = "msg llm";
+            block.innerHTML = THINKING_HTML;
+            chat.appendChild(block);
+            chat.scrollTop = chat.scrollHeight;
+            return block;
         }
 
         // ========== WEBSOCKET ==========
         ws.onmessage = (event) => {
-            if (!lastLLMBlock) {
-                lastLLMBlock = document.createElement("div");
-                lastLLMBlock.className = "msg llm";
-                chat.appendChild(lastLLMBlock);
-                llmBuffer = "";
-
-                // индикатор «печатает»
-                lastLLMBlock.innerHTML = `
-                    <div class="typing-indicator">
-                        <span></span><span></span><span></span>
-                    </div>`;
+            // Пустой кадр — сервер закончил ответ (в т.ч. потоковый #9).
+            if (event.data === "") {
+                finishGeneration();
+                return;
             }
-
+            if (!lastLLMBlock) {
+                lastLLMBlock = createAssistantBlock();
+                llmBuffer = "";
+            }
             llmBuffer += event.data;
             scheduleRender();
 
-            // обновляем таймер завершения
+            // Страховочный таймер на случай клиента без маркера конца.
             if (generationTimer) clearTimeout(generationTimer);
-            generationTimer = setTimeout(finishGeneration, 1500);
+            generationTimer = setTimeout(finishGeneration, 4000);
         };
 
         ws.onopen = () => console.log("ws_lg connected");
@@ -60,6 +70,7 @@
 
         // ========== КНОПКА «КОПИРОВАТЬ» ==========
         function addCopyButton(block) {
+            if (block.querySelector(".copy-btn")) return;
             const btn = document.createElement("button");
             btn.className = "copy-btn";
             btn.textContent = "📋 Копировать";
@@ -79,12 +90,24 @@
 
         // ========== ЗАВЕРШЕНИЕ ГЕНЕРАЦИИ ==========
         function finishGeneration() {
+            if (!isGenerating) return;
+            clearTimeout(generationTimer);
+            generationTimer = null;
             isGenerating = false;
             sendBtn.disabled = false;
             sendBtn.textContent = "Отправить";
-            if (lastLLMBlock && llmBuffer.trim()) {
-                addCopyButton(lastLLMBlock);
+            if (lastLLMBlock) {
+                if (llmBuffer.trim()) {
+                    lastLLMBlock.innerHTML = marked.parse(llmBuffer);
+                    addCopyButton(lastLLMBlock);
+                } else {
+                    lastLLMBlock.innerHTML = "";
+                    lastLLMBlock.remove();
+                    lastLLMBlock = null;
+                }
+                chat.scrollTop = chat.scrollHeight;
             }
+            promptInput.focus();
         }
 
         // ========== ОТПРАВКА ==========
@@ -100,10 +123,13 @@
             you.textContent = prompt;
             chat.appendChild(you);
 
-            // сброс состояния
-            lastLLMBlock = null;
+            // блок ассистента с анимацией ожидания: виден сразу после отправки,
+            // ещё до первого токена модели
+            lastLLMBlock = createAssistantBlock();
             llmBuffer = "";
             isGenerating = true;
+            if (generationTimer) clearTimeout(generationTimer);
+            generationTimer = null;
 
             // очистка поля
             promptInput.value = "";
@@ -112,7 +138,7 @@
 
             // блокировка кнопки
             sendBtn.disabled = true;
-            sendBtn.textContent = "Генерация…";
+            sendBtn.textContent = "Думаю…";
         }
 
         // ========== ENTER / SHIFT+ENTER ==========
@@ -132,4 +158,3 @@
 
         // ========== FOCUS ==========
         promptInput.focus();
-  

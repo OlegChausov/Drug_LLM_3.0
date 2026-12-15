@@ -21,9 +21,8 @@ neo4j>=6.3.1
 
 # LangChain
 langchain-core>=1.6.10
-langchain-ollama>=1.1.0
-# OpenAI-совместимый провайдер (OpenRouter) — альтернатива Ollama через
-# LLM_PROVIDER=openrouter. Нужен и приложению, и eval.
+# OpenAI-совместимые провайдеры (OpenRouter / Groq / custom).
+# Нужны и приложению, и eval.
 langchain-openai>=1.8.8,<2.0
 langgraph>=1.0
 

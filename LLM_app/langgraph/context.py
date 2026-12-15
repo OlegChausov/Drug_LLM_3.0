@@ -141,8 +141,7 @@ from LLM_app.langgraph.message import (
 # считаются вместе с открытым вопросом, а не только закрытые пары.
 CONTEXT_MAX_TURNS = int(os.getenv("CONTEXT_MAX_TURNS", "3"))
 # Бюджет окна в символах. Одного лимита ходов мало: три полных ответа по
-# ~800 токенов плюс чанки не влезают в LLM_NUM_CTX, и Ollama молча обрежет
-# НАЧАЛО промпта — то есть SYSTEM_PROMPT с правилами.
+# ~800 токенов плюс чанки не должны вытеснять SYSTEM_PROMPT с правилами.
 CONTEXT_MAX_CHARS = int(os.getenv("CONTEXT_MAX_CHARS", "3000"))
 
 
