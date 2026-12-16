@@ -10,6 +10,9 @@
   * groq       — Groq (GROQ_*);
   * custom     — любой OpenAI-совместимый endpoint (LLM_API_* / LLM_MODEL*).
 
+Флаг `LLM_NEMOTRON=True` перекрывает `LLM_PROVIDER` и переводит все роли на
+бесплатную Nemotron в OpenRouter (см. блок ниже).
+
 Длина ответа задаётся `max_tokens` (с явным лимитом на роль или через
 множитель `LLM_API_PREDICT_MULTIPLIER`). RAG-эмбеддинги считаются локально
 и к провайдеру LLM не относятся.
@@ -47,6 +50,25 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+def _env_flag(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not str(raw).strip():
+        return default
+    return str(raw).strip().lower() in ("1", "true", "yes", "on")
+
+
+# --- Быстрый переключатель на бесплатную Nemotron (OpenRouter) ---------------
+# LLM_NEMOTRON=True принудительно переводит провайдера и все роли на OpenRouter
+# с моделью LLM_NEMOTRON_MODEL (по умолчанию бесплатная Nemotron). При этом
+# игнорируются LLM_PROVIDER, LLM_MODEL* и DeepSeek-расширения
+# LLM_API_EXTRA_BODY*; адрес и ключ берутся из OPENROUTER_*. Флаг ничего не
+# меняет в RAG и не влияет на модель-судью eval.
+NEMOTRON_OVERRIDE = _env_flag("LLM_NEMOTRON")
+NEMOTRON_MODEL = (
+    os.getenv("LLM_NEMOTRON_MODEL") or "nvidia/nemotron-3.5-super-vl:free"
+).strip()
+
+
 # --- Провайдер LLM -----------------------------------------------------------
 # openrouter    — OpenAI-совместимый API OpenRouter;
 # groq          — OpenAI-совместимый API Groq;
@@ -57,7 +79,11 @@ def _env_float(name: str, default: float) -> float:
 # Адрес/ключ/модели вынесены в LLM_API_BASE_URL, LLM_API_KEY, LLM_MODEL*,
 # поэтому смена API-провайдера не требует правок кода. У openrouter/groq
 # остаются свои префиксы переменных.
-LLM_PROVIDER = (os.getenv("LLM_PROVIDER") or "custom").strip().lower()
+LLM_PROVIDER = (
+    "openrouter"
+    if NEMOTRON_OVERRIDE
+    else (os.getenv("LLM_PROVIDER") or "custom").strip().lower()
+)
 
 _API_PREFIX = {
     "groq": "GROQ",
@@ -99,8 +125,12 @@ API_KEY = _api_env("API_KEY") or (
     else ""
 )
 API_MODEL = _api_env("MODEL", _API_DEFAULT_MODEL)
-API_MODEL_EXTRACT = _api_env("MODEL_EXTRACT") or API_MODEL
-API_MODEL_GRADER = _api_env("MODEL_GRADER") or API_MODEL
+if NEMOTRON_OVERRIDE:
+    # Флаг перекрывает ролевые модели: все роли идут в одну бесплатную модель.
+    API_MODEL = API_MODEL_EXTRACT = API_MODEL_GRADER = NEMOTRON_MODEL
+else:
+    API_MODEL_EXTRACT = _api_env("MODEL_EXTRACT") or API_MODEL
+    API_MODEL_GRADER = _api_env("MODEL_GRADER") or API_MODEL
 
 # response_format=json_object для API. Некоторые free-модели его не
 # поддерживают — тогда LLM_API_JSON_MODE=0, а парсеры (#1/#5) уже терпимы
@@ -147,10 +177,20 @@ def _api_extra_body(role: str) -> dict:
     OpenAI-протоколе: режим мышления DeepSeek
     ({"thinking": {"type": "disabled"}} или {"reasoning_effort": "low"}),
     reasoning у OpenRouter и т.п. Пустое значение — ничего не отправляем.
+
+    При LLM_NEMOTRON=True DeepSeek-поля LLM_API_EXTRA_BODY* игнорируются
+    (OpenRouter на них может ответить 400), вместо них читаются
+    OPENROUTER_EXTRA_BODY_<ROLE> / OPENROUTER_EXTRA_BODY.
     """
+    if NEMOTRON_OVERRIDE:
+        role_env = f"OPENROUTER_EXTRA_BODY_{role.upper()}"
+        common_env = "OPENROUTER_EXTRA_BODY"
+    else:
+        role_env = f"LLM_API_EXTRA_BODY_{role.upper()}"
+        common_env = "LLM_API_EXTRA_BODY"
     raw = (
-        os.getenv(f"LLM_API_EXTRA_BODY_{role.upper()}")
-        or os.getenv("LLM_API_EXTRA_BODY")
+        os.getenv(role_env)
+        or os.getenv(common_env)
         or ""
     ).strip()
     if not raw:
@@ -316,6 +356,7 @@ MODELS_IN_USE = sorted({API_MODEL, API_MODEL_EXTRACT, API_MODEL_GRADER})
 print(
     f">>> LLM: provider={LLM_PROVIDER} base={API_BASE_URL} "
     f"models={MODELS_IN_USE}"
+    + (" (LLM_NEMOTRON=True)" if NEMOTRON_OVERRIDE else "")
 )
 
 

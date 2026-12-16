@@ -62,6 +62,17 @@ def _float_env(name: str, default: float) -> float:
         return default
 
 
+def _flag_env(name: str, default: bool = False) -> bool:
+    raw = _env(name)
+    if not raw:
+        return default
+    return raw.lower() in ("1", "true", "yes", "on")
+
+
+# Модель флага LLM_NEMOTRON (см. LLM_app/llm.py) — только для отчёта eval.
+NEMOTRON_DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl:free"
+
+
 def _run_id() -> str:
     return datetime.now().strftime("%Y%m%d-%H%M%S")
 
@@ -154,6 +165,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def _api_prefix() -> str:
     """Префикс env-переменных активного API-провайдера."""
+    # Флаг Nemotron перекрывает LLM_PROVIDER так же, как в LLM_app/llm.py.
+    if _flag_env("LLM_NEMOTRON"):
+        return "OPENROUTER"
     provider = _env("LLM_PROVIDER", "custom").strip().lower()
     if provider == "groq":
         return "GROQ"
@@ -180,8 +194,17 @@ def _set_generator_model(model: str) -> None:
     """Подменить модель генерации до импорта LLM_app.llm (он читает env)."""
     if not model:
         return
-    for name in ("MODEL", "MODEL_EXTRACT", "MODEL_GRADER"):
-        os.environ[_api_env_name(name)] = model
+    # Имена переменных считаем до возможного отключения флага: при
+    # LLM_NEMOTRON=True активны OPENROUTER_*.
+    names = [_api_env_name(name) for name in ("MODEL", "MODEL_EXTRACT", "MODEL_GRADER")]
+    if _flag_env("LLM_NEMOTRON"):
+        # Явная модель важнее бесплатной Nemotron, но провайдер оставляем
+        # OpenRouter: иначе ключ и base URL не совпадут с OPENROUTER_MODEL.
+        os.environ["LLM_NEMOTRON"] = "False"
+        os.environ["LLM_PROVIDER"] = "openrouter"
+        print(">>> EVAL: явная модель генератора перекрывает LLM_NEMOTRON")
+    for name in names:
+        os.environ[name] = model
     print(f">>> EVAL: генератор = {model}")
 
 
@@ -442,6 +465,8 @@ async def _main(args: argparse.Namespace) -> int:
     init_tracing(project_name=_env("EVAL_PHOENIX_PROJECT", "drug-llm-eval"))
 
     generator_model = args.generator_model or _env(_api_env_name("MODEL"), "")
+    if not generator_model and _flag_env("LLM_NEMOTRON"):
+        generator_model = _env("LLM_NEMOTRON_MODEL") or NEMOTRON_DEFAULT_MODEL
 
     started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     results = await _run_generation(args, cases, out, run_id)

@@ -526,6 +526,7 @@ The main variables are documented in `.env.example`. The most important ones:
 | Variable | Default | Purpose |
 |---|---|---|
 | `LLM_PROVIDER` | `custom` | `openrouter`, `groq` or `custom` — selects the API provider for all roles |
+| `LLM_NEMOTRON` | `False` | `True` — force all roles to the free Nemotron on OpenRouter (`LLM_NEMOTRON_MODEL`), ignoring `LLM_PROVIDER`/`LLM_MODEL*`; `False` — normal mode |
 | `LLM_API_BASE_URL` / `LLM_API_KEY` | — | endpoint and key when `LLM_PROVIDER=custom` (DeepSeek by default) |
 | `LLM_MODEL` / `LLM_MODEL_EXTRACT` / `LLM_MODEL_GRADER` | `deepseek-v4-pro` / `deepseek-flash` / `deepseek-v4-pro` | per-role models for `custom` |
 | `OPENROUTER_MODEL` | `nvidia/nemotron-3.5-super-vl:free` | API model when `LLM_PROVIDER=openrouter` |
@@ -555,6 +556,14 @@ by a single line in `.env`:
 ```env
 LLM_PROVIDER=custom      # or openrouter, groq
 ```
+
+For a quick switch to a free model without touching the provider block, set
+`LLM_NEMOTRON=True`: all roles are forced to OpenRouter with
+`LLM_NEMOTRON_MODEL` (`nvidia/nemotron-3.5-super-vl:free` by default), the
+endpoint and key come from `OPENROUTER_*`, and DeepSeek's
+`LLM_API_EXTRA_BODY*` fields are ignored. The eval judge is not affected;
+`LLM_NEMOTRON=False` returns to the normal `LLM_PROVIDER` setup. An explicit
+`python -m eval --generator-model ...` still wins over the flag.
 
 | provider | quota | when to pick it |
 |---|---|---|
@@ -1205,6 +1214,7 @@ python -m unittest discover -s tests  # тесты метрик, без сети
 | Переменная | По умолчанию | Назначение |
 |---|---|---|
 | `LLM_PROVIDER` | `custom` | `openrouter`, `groq` или `custom` — провайдер API для всех ролей |
+| `LLM_NEMOTRON` | `False` | `True` — принудительно все роли на бесплатную Nemotron в OpenRouter (`LLM_NEMOTRON_MODEL`), `LLM_PROVIDER`/`LLM_MODEL*` игнорируются; `False` — обычный режим |
 | `LLM_API_BASE_URL` / `LLM_API_KEY` | — | endpoint и ключ при `LLM_PROVIDER=custom` (по умолчанию DeepSeek) |
 | `LLM_MODEL` / `LLM_MODEL_EXTRACT` / `LLM_MODEL_GRADER` | `deepseek-v4-pro` / `deepseek-flash` / `deepseek-v4-pro` | модели на роли при `custom` |
 | `OPENROUTER_MODEL` | `nvidia/nemotron-3.5-super-vl:free` | модель API при `LLM_PROVIDER=openrouter` |
@@ -1234,6 +1244,14 @@ python -m unittest discover -s tests  # тесты метрик, без сети
 ```env
 LLM_PROVIDER=custom      # или openrouter, groq
 ```
+
+Чтобы быстро перейти на бесплатную модель, не трогая блок провайдера,
+поставьте `LLM_NEMOTRON=True`: все роли принудительно уходят в OpenRouter с
+моделью `LLM_NEMOTRON_MODEL` (по умолчанию
+`nvidia/nemotron-3.5-super-vl:free`), адрес и ключ берутся из
+`OPENROUTER_*`, а DeepSeek-поля `LLM_API_EXTRA_BODY*` игнорируются.
+Судья eval не меняется; `LLM_NEMOTRON=False` возвращает обычную схему
+`LLM_PROVIDER`. Явный `python -m eval --generator-model ...` важнее флага.
 
 | провайдер | лимиты | когда выбирать |
 |---|---|---|
