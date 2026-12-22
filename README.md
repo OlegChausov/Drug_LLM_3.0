@@ -149,6 +149,7 @@ description is in [`New circuit langgraph.md`](New%20circuit%20langgraph.md).
 | Widget | `http://127.0.0.1:8000/widget` | compact embeddable version |
 | WebSocket | `ws://127.0.0.1:8000/ws_lg` | text protocol used by both UIs |
 | MCP | `http://YOUR_DOMAIN:8000/mcp` | tools for MCP clients (Zoo Code, Roo Code, …) |
+| Nginx (`--profile full`) | `http://127.0.0.1/` (`NGINX_PORT`, default `80`) | reverse proxy to `app:8000`: UI, `/ws_lg`, `/mcp` |
 
 ### Embed the widget
 
@@ -339,7 +340,7 @@ If the client cannot connect:
 - An LLM API key (DeepSeek by default, or OpenRouter / Groq)
 - RAM: 8 GB minimum, 16 GB recommended
 - Disk: ~2 GB for databases + ~2 GB for the embedding model cache
-- Free ports: `8000`, `6333`, `6334`, `7474`, `7687`
+- Free ports: `80` (nginx in the `full` profile), `8000`, `6333`, `6334`, `7474`, `7687`
 
 ---
 
@@ -416,6 +417,13 @@ are overridden to the Compose service names automatically. On the first run of
 the `full` or `eval` profile, the `hf-init` service downloads the embedding
 model (~2 GB) into the `hf_cache` volume once: RAG opens it with
 `local_files_only=True`, so an empty cache would fail in Docker.
+
+The `full` profile also starts `nginx` — a reverse proxy in front of the app
+(`nginx/nginx.conf`). It listens on `NGINX_PORT` (default `80`) bound to
+`NGINX_BIND` (default `127.0.0.1`; set `0.0.0.0` to expose it to the network)
+and proxies UI, WebSocket `/ws_lg` and MCP `/mcp` to `app:8000` with WebSocket
+upgrade, no response buffering and long timeouts for streaming answers. The app
+itself stays on `127.0.0.1:8000`; through nginx open <http://127.0.0.1/ui_lg>.
 
 ### Phoenix and eval
 
@@ -649,8 +657,9 @@ assets/images/         # screenshots and the architecture image
 docs/eval/             # reference eval run: report and summary
 tests/                 # unittest: eval code metrics and judge answer parsing
 .github/workflows/     # CI (tests + image build) and GHCR publishing
+nginx/nginx.conf       # reverse proxy in front of the app (full profile)
 Dockerfile
-docker-compose.yml     # storage-init + hf-init + qdrant + neo4j + phoenix (+ app/eval profiles)
+docker-compose.yml     # storage-init + hf-init + qdrant + neo4j + phoenix (+ app/nginx/eval profiles)
 requirements.txt
 ```
 
@@ -832,6 +841,7 @@ flowchart TD
 | Виджет | `http://127.0.0.1:8000/widget` | компактная версия для встраивания |
 | WebSocket | `ws://127.0.0.1:8000/ws_lg` | текстовый протокол обоих UI |
 | MCP | `http://YOUR_DOMAIN:8000/mcp` | тулзы для MCP-клиентов (Zoo Code, Roo Code, …) |
+| Nginx (`--profile full`) | `http://127.0.0.1/` (`NGINX_PORT`, по умолчанию `80`) | reverse proxy на `app:8000`: UI, `/ws_lg`, `/mcp` |
 
 ### Встраивание виджета
 
@@ -1024,7 +1034,7 @@ UI для удалённых MCP — выберите «Streamable HTTP», вс�
 - Ключ LLM API (по умолчанию DeepSeek, либо OpenRouter / Groq)
 - RAM: минимум 8 ГБ, рекомендуется 16 ГБ
 - Диск: ~2 ГБ под базы + ~2 ГБ под кэш модели эмбеддингов
-- Свободные порты: `8000`, `6333`, `6334`, `7474`, `7687`
+- Свободные порты: `80` (nginx в профиле `full`), `8000`, `6333`, `6334`, `7474`, `7687`
 
 ---
 
@@ -1101,6 +1111,14 @@ docker compose --profile full up -d --build
 профилей `full` или `eval` сервис `hf-init` один раз скачивает модель
 эмбеддингов (~2 ГБ) в volume `hf_cache`: RAG открывает её с
 `local_files_only=True` и без кэша упал бы в контейнере.
+
+Профиль `full` поднимает ещё и `nginx` — reverse proxy перед приложением
+(`nginx/nginx.conf`). Он слушает `NGINX_PORT` (по умолчанию `80`) на адресе
+`NGINX_BIND` (по умолчанию `127.0.0.1`; `0.0.0.0` — доступ из сети) и
+проксирует UI, WebSocket `/ws_lg` и MCP `/mcp` на `app:8000` с поддержкой
+WebSocket upgrade, без буферизации ответа и с длинными таймаутами для
+стриминга. Само приложение остаётся на `127.0.0.1:8000`; через nginx
+открывайте <http://127.0.0.1/ui_lg>.
 
 ### Phoenix и eval
 
@@ -1336,8 +1354,9 @@ assets/images/         # скриншоты и схема архитектуры
 docs/eval/             # эталонный прогон eval: отчёт и summary
 tests/                 # unittest: код-метрики eval и разбор ответа судьи
 .github/workflows/     # CI (тесты + сборка образов) и публикация в GHCR
+nginx/nginx.conf       # reverse proxy перед приложением (профиль full)
 Dockerfile
-docker-compose.yml     # storage-init + hf-init + qdrant + neo4j + phoenix (+ профили app/eval)
+docker-compose.yml     # storage-init + hf-init + qdrant + neo4j + phoenix (+ профили app/nginx/eval)
 requirements.txt
 ```
 
