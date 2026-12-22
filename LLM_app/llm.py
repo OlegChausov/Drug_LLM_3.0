@@ -11,12 +11,13 @@
   * custom     — любой OpenAI-совместимый endpoint (LLM_API_* / LLM_MODEL*).
 
 Флаг `LLM_NEMOTRON` (по умолчанию True) перекрывает `LLM_PROVIDER` и
-переводит все роли на бесплатную Nemotron в OpenRouter (см. блок ниже).
-`LLM_NEMOTRON=False` возвращает обычный выбор провайдера.
+переводит все роли LLM на бесплатную Nemotron в OpenRouter (см. блок ниже):
+это и чат, и RAG-шаги (`#1 extract_query`, `#4 generate`, `#5 grade`,
+`#9 generate_web`). `LLM_NEMOTRON=False` возвращает обычный выбор провайдера.
 
 Длина ответа задаётся `max_tokens` (с явным лимитом на роль или через
 множитель `LLM_API_PREDICT_MULTIPLIER`). RAG-эмбеддинги считаются локально
-и к провайдеру LLM не относятся.
+(`intfloat/multilingual-e5-large`) и к провайдеру LLM не относятся.
 """
 
 from __future__ import annotations
@@ -60,10 +61,11 @@ def _env_flag(name: str, default: bool = False) -> bool:
 
 # --- Быстрый переключатель на бесплатную Nemotron (OpenRouter) ---------------
 # LLM_NEMOTRON (по умолчанию True) принудительно переводит провайдера и все
-# роли на OpenRouter с моделью LLM_NEMOTRON_MODEL (по умолчанию бесплатная
-# Nemotron). При этом игнорируются LLM_PROVIDER, LLM_MODEL* и
-# DeepSeek-расширения LLM_API_EXTRA_BODY*; адрес и ключ берутся из
-# OPENROUTER_*. Флаг ничего не меняет в RAG и не влияет на модель-судью eval.
+# роли LLM (включая RAG-шаги) на OpenRouter с моделью LLM_NEMOTRON_MODEL
+# (по умолчанию бесплатная Nemotron). При этом игнорируются LLM_PROVIDER,
+# LLM_MODEL* и DeepSeek-расширения LLM_API_EXTRA_BODY*; адрес и ключ берутся
+# из OPENROUTER_*. RAG-эмбеддинги остаются локальными (e5), модель-судья
+# eval этим флагом не меняется.
 # LLM_NEMOTRON=False возвращает обычную схему LLM_PROVIDER.
 NEMOTRON_OVERRIDE = _env_flag("LLM_NEMOTRON", True)
 NEMOTRON_MODEL = (

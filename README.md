@@ -19,9 +19,11 @@ variables in `.env`, with no code changes. Embeddings stay local.
 
 The project uses **three models**:
 
-- `intfloat/multilingual-e5-large` — local RAG embeddings (CPU);
-- `nvidia/nemotron-3.5-super-vl:free` via OpenRouter — all LLM roles
-  (`main`, `extract`, `grader`);
+- `intfloat/multilingual-e5-large` — local RAG embeddings only: it turns
+  chunks and questions into vectors for Qdrant and does not generate text (CPU);
+- `nvidia/nemotron-3.5-super-vl:free` via OpenRouter — all LLM roles of chat
+  and RAG: `main`, `extract`, `grader` (`#1 extract_query`, `#4 generate`,
+  `#5 grade`, `#9 generate_web`);
 - `gemini-3.5-flash-lite` via Google AI Studio — eval judge of a different
   family, limited to 3 requests/min (`EVAL_JUDGE_MIN_INTERVAL=21`).
 
@@ -35,10 +37,11 @@ The project uses **three models**:
 
 - **Moved to remote LLM models.** The local Ollama runtime was replaced with
   OpenAI-compatible APIs: OpenRouter + Nemotron
-  (`nvidia/nemotron-3.5-super-vl:free`) is the default for all roles
-  (`LLM_NEMOTRON=True`); Groq and a custom endpoint (e.g. DeepSeek) are
-  supported as alternatives. Switching is a single flag or `LLM_PROVIDER` in
-  `.env`; RAG embeddings (`intfloat/multilingual-e5-large`) remain local.
+  (`nvidia/nemotron-3.5-super-vl:free`) is the default for all chat and RAG
+  roles (`#1 extract`, `#4 generate`, `#5 grade`, `#9 web`, `LLM_NEMOTRON=True`);
+  Groq and a custom endpoint (e.g. DeepSeek) are supported as alternatives.
+  Switching is a single flag or `LLM_PROVIDER` in `.env`; RAG embeddings
+  (`intfloat/multilingual-e5-large`) remain local.
 - **MCP server for third-party clients.** The FastAPI app exposes a standard
   Streamable HTTP MCP endpoint at `/mcp` with two tools: `rag_search`
   (retrieved context as text) and `ask_assistant` (full pipeline answer). Any
@@ -102,13 +105,13 @@ The project uses **three models**:
 
 | Layer | Technology | Role |
 |---|---|---|
-| LLM | OpenRouter / `nvidia/nemotron-3.5-super-vl:free` (OpenAI-compatible API) | chat, JSON mode, streaming (all roles) |
+| LLM | OpenRouter / `nvidia/nemotron-3.5-super-vl:free` (OpenAI-compatible API) | all chat and RAG roles: query extraction, generation, grading, web answers; JSON mode, streaming |
 | Eval judge | Google AI Studio / `gemini-3.5-flash-lite` | faithfulness, relevance, completeness (≤3 requests/min) |
 | Orchestration | [LangGraph](https://langchain-ai.github.io/langgraph/) | the `#0–#10` turn graph |
 | LLM client | `langchain-openai` | prompts, JSON mode, streaming |
 | Vector search | [Qdrant](https://qdrant.tech) | leaflet chunks and embeddings |
 | Knowledge graph | [Neo4j](https://neo4j.com) | typed drug relations |
-| Embeddings | `intfloat/multilingual-e5-large` (local, CPU) | shared by indexing and queries |
+| Embeddings | `intfloat/multilingual-e5-large` (local, CPU) | RAG embeddings only: indexing and queries |
 | Backend | [FastAPI](https://fastapi.tiangolo.com) | HTTP/WebSocket, UI, streaming |
 | Frontend | Jinja2 + vanilla JS + `marked` | chat and embeddable widget |
 
@@ -210,6 +213,10 @@ uvicorn LLM_app.main:app --host 127.0.0.1 --port 8000
 - Tools: `rag_search`, `ask_assistant`
 - Auth: if `MCP_API_KEY` is set in `.env`, every request must send the header
   `X-API-Key: <MCP_API_KEY>`; if it is empty, no header is needed
+- Host check: localhost/`127.0.0.1` with or without a port are allowed by
+  default; behind nginx on a domain, set `MCP_ALLOWED_HOSTS` to your domain(s)
+  (comma-separated) and `MCP_ALLOWED_ORIGINS` if a browser client is used,
+  otherwise MCP answers `421 Invalid Host header`
 - If `MCP_PATH` was changed in `.env`, use that path instead of `/mcp`
 
 #### 2. Add the server to the client
@@ -471,8 +478,9 @@ otherwise long chunks push the web context out and web answers get f=0.
 `--resume` continues the run: failed generation cases are started again, and
 cases whose judge call failed are re-scored. To recompute the judge entirely,
 delete `eval/results/judge-<run_id>.jsonl` and run the same `--run-id --resume`.
-In Docker, `EVAL_GENERATOR_MODEL` is an API model id (defaults to
-`GROQ_MODEL`, `OPENROUTER_MODEL` or `LLM_MODEL` depending on `LLM_PROVIDER`).
+In Docker, `EVAL_GENERATOR_MODEL` is an API model id: with `LLM_NEMOTRON=True`
+it defaults to `LLM_NEMOTRON_MODEL`; otherwise it defaults to `GROQ_MODEL`,
+`OPENROUTER_MODEL` or `LLM_MODEL` depending on `LLM_PROVIDER`.
 
 ---
 
@@ -550,10 +558,10 @@ The main variables are documented in `.env.example`. The most important ones:
 | Variable | Default | Purpose |
 |---|---|---|
 | `LLM_PROVIDER` | `custom` | `openrouter`, `groq` or `custom` — selects the API provider when `LLM_NEMOTRON=False` |
-| `LLM_NEMOTRON` | `True` | `True` — all roles are forced to the free Nemotron on OpenRouter (`LLM_NEMOTRON_MODEL`), ignoring `LLM_PROVIDER`/`LLM_MODEL*`; `False` — normal `LLM_PROVIDER` mode |
+| `LLM_NEMOTRON` | `True` | `True` — all chat and RAG LLM roles (`main`, `extract`, `grader`; steps `#1/#4/#5/#9`) are forced to the free Nemotron on OpenRouter (`LLM_NEMOTRON_MODEL`), ignoring `LLM_PROVIDER`/`LLM_MODEL*`; `False` — normal `LLM_PROVIDER` mode |
 | `OPENROUTER_API_KEY` | — | API key for the default OpenRouter / Nemotron setup |
 | `LLM_API_BASE_URL` / `LLM_API_KEY` | — | endpoint and key when `LLM_NEMOTRON=False` + `LLM_PROVIDER=custom` (e.g. DeepSeek) |
-| `LLM_MODEL` / `LLM_MODEL_EXTRACT` / `LLM_MODEL_GRADER` | `deepseek-v4-pro` / `deepseek-flash` / `deepseek-v4-pro` | per-role models for `custom` |
+| `LLM_MODEL` | `deepseek-v4-pro` | model for all roles when `custom`; `extract`/`grader` inherit it (`LLM_MODEL_EXTRACT` / `LLM_MODEL_GRADER` are optional overrides) |
 | `OPENROUTER_MODEL` | `nvidia/nemotron-3.5-super-vl:free` | API model for the default Nemotron setup and `LLM_PROVIDER=openrouter` |
 | `GROQ_MODEL` | `llama-3.3-70b-versatile` | API model when `LLM_PROVIDER=groq` |
 | `LLM_API_PREDICT_MULTIPLIER` | `6` | multiplies the fallback token limit: reasoning models spend it on thinking |
@@ -581,14 +589,15 @@ The project uses three models:
 
 | Model | Where it runs | Role |
 |---|---|---|
-| `intfloat/multilingual-e5-large` | local, CPU | RAG embeddings for queries and indexing |
-| `nvidia/nemotron-3.5-super-vl:free` | OpenRouter (`OPENROUTER_*`), OpenAI-compatible API | all LLM roles: `main`, `extract`, `grader` |
+| `intfloat/multilingual-e5-large` | local, CPU | RAG embeddings only: queries and indexing (not an LLM) |
+| `nvidia/nemotron-3.5-super-vl:free` | OpenRouter (`OPENROUTER_*`), OpenAI-compatible API | all chat and RAG LLM roles (`main`, `extract`, `grader`): `#1 extract`, `#4 generate`, `#5 grade`, `#9 web` |
 | `gemini-3.5-flash-lite` | Google AI Studio (`EVAL_JUDGE_*`) | eval judge of a different family, 3 requests/min |
 
-All LLM roles (`main`, `extract`, `grader`) use one OpenAI-compatible API. By
-default `LLM_NEMOTRON=True`: the provider and models are forced to OpenRouter
-with `LLM_NEMOTRON_MODEL` (`nvidia/nemotron-3.5-super-vl:free`), the endpoint
-and key come from `OPENROUTER_*`, and `LLM_API_EXTRA_BODY*` fields are ignored.
+All chat and RAG LLM roles (`main`, `extract`, `grader`) use one
+OpenAI-compatible API. By default `LLM_NEMOTRON=True`: the provider and all
+role models are forced to OpenRouter with `LLM_NEMOTRON_MODEL`
+(`nvidia/nemotron-3.5-super-vl:free`), the endpoint and key come from
+`OPENROUTER_*`, and `LLM_API_EXTRA_BODY*` fields are ignored.
 `LLM_NEMOTRON=False` returns to the normal `LLM_PROVIDER` setup:
 
 ```env
@@ -598,14 +607,15 @@ LLM_PROVIDER=custom      # or openrouter, groq
 
 | provider | quota | when to pick it |
 |---|---|---|
-| `openrouter` | shared daily cap of ~55 requests per account for free models (resets 00:00 UTC) | the default setup: Nemotron via `LLM_NEMOTRON=True` |
-| `custom` | depends on the provider; DeepSeek is paid but cheap (cents per eval run) | fallback without free-tier caps (e.g. DeepSeek) |
+| `openrouter` | free models: 20 requests/min; 50 requests/day per account on the free tier, 1000 requests/day after a one-time top-up of $10+ (resets 00:00 UTC; `:free` calls do not spend credits) | the default setup: Nemotron for chat and RAG via `LLM_NEMOTRON=True` |
+| `custom` | depends on the provider; DeepSeek is paid | fallback without the free-model daily cap (e.g. DeepSeek) |
 | `groq` | RPM/TPM limits, no shared daily counter | if signup goes through: demo and eval do not take quota from each other |
 
 For `custom` set `LLM_API_BASE_URL` (for example `https://api.deepseek.com/v1`),
-`LLM_API_KEY` and the models `LLM_MODEL` / `LLM_MODEL_EXTRACT` /
-`LLM_MODEL_GRADER`. Nothing is tied to DeepSeek: switching provider is a
-three-line change. For `groq` the key comes from `GROQ_API_KEY`
+`LLM_API_KEY` and `LLM_MODEL` (one model for all roles; `LLM_MODEL_EXTRACT` /
+`LLM_MODEL_GRADER` are optional per-role overrides). Nothing is tied to
+DeepSeek: switching provider is a three-line change. For `groq` the key comes
+from `GROQ_API_KEY`
 (<https://console.groq.com/keys>) and the model from `GROQ_MODEL`. For
 `openrouter` use `OPENROUTER_API_KEY` (or `openrouter_api_key`) and
 `OPENROUTER_MODEL`. RAG embeddings stay local, and `rag.py`, the graph and the
@@ -736,9 +746,11 @@ Groq и любой кастомный OpenAI-совместимый endpoint (н
 
 В проекте используются **три модели**:
 
-- `intfloat/multilingual-e5-large` — локальные эмбеддинги RAG (CPU);
-- `nvidia/nemotron-3.5-super-vl:free` через OpenRouter — все роли LLM
-  (`main`, `extract`, `grader`);
+- `intfloat/multilingual-e5-large` — только локальные эмбеддинги RAG: кодирует
+  чанки и вопросы в векторы для Qdrant, текст не генерирует (CPU);
+- `nvidia/nemotron-3.5-super-vl:free` через OpenRouter — все роли LLM чата и
+  RAG: `main`, `extract`, `grader` (`#1 extract_query`, `#4 generate`,
+  `#5 grade`, `#9 generate_web`);
 - `gemini-3.5-flash-lite` через Google AI Studio — судья eval другого
   семейства с лимитом 3 запроса/мин (`EVAL_JUDGE_MIN_INTERVAL=21`).
 
@@ -751,11 +763,12 @@ Groq и любой кастомный OpenAI-совместимый endpoint (н
 ## Что нового в 3.0 (продолжение 2.0)
 
 - **Перенос на удалённые LLM-модели.** Локальный рантайм Ollama заменён
-  OpenAI-совместимыми API: по умолчанию все роли идут через OpenRouter +
-  Nemotron (`nvidia/nemotron-3.5-super-vl:free`, `LLM_NEMOTRON=True`);
-  альтернативы — Groq и кастомный endpoint (например DeepSeek).
-  Переключение — один флаг или `LLM_PROVIDER` в `.env`; эмбеддинги RAG
-  (`intfloat/multilingual-e5-large`) остаются локальными.
+  OpenAI-совместимыми API: по умолчанию все роли чата и RAG идут через
+  OpenRouter + Nemotron (`nvidia/nemotron-3.5-super-vl:free`, `LLM_NEMOTRON=True`,
+  шаги `#1 extract`, `#4 generate`, `#5 grade`, `#9 web`); альтернативы —
+  Groq и кастомный endpoint (например DeepSeek). Переключение — один флаг или
+  `LLM_PROVIDER` в `.env`; эмбеддинги RAG (`intfloat/multilingual-e5-large`)
+  остаются локальными.
 - **MCP-сервер для сторонних клиентов.** Приложение FastAPI отдаёт
   стандартный Streamable HTTP MCP endpoint `/mcp` с двумя инструментами:
   `rag_search` (найденный контекст текстом) и `ask_assistant` (полный ответ
@@ -820,13 +833,13 @@ Groq и любой кастомный OpenAI-совместимый endpoint (н
 
 | Слой | Технология | Роль |
 |---|---|---|
-| LLM | OpenRouter / `nvidia/nemotron-3.5-super-vl:free` (OpenAI-совместимый API) | чат, JSON-режим, стриминг (все роли) |
+| LLM | OpenRouter / `nvidia/nemotron-3.5-super-vl:free` (OpenAI-совместимый API) | все роли чата и RAG: разбор запроса, генерация, градинг, веб-ответы; JSON-режим, стриминг |
 | Судья eval | Google AI Studio / `gemini-3.5-flash-lite` | faithfulness, relevance, completeness (≤3 запроса/мин) |
 | Оркестрация | [LangGraph](https://langchain-ai.github.io/langgraph/) | граф хода `#0–#10` |
 | Клиент LLM | `langchain-openai` | промпты, JSON-режим, стриминг |
 | Векторный поиск | [Qdrant](https://qdrant.tech) | чанки инструкций и эмбеддинги |
 | Граф знаний | [Neo4j](https://neo4j.com) | типизированные связи препаратов |
-| Эмбеддинги | `intfloat/multilingual-e5-large` (локально, CPU) | общие для индексации и запросов |
+| Эмбеддинги | `intfloat/multilingual-e5-large` (локально, CPU) | только эмбеддинги RAG: индексация и запросы |
 | Backend | [FastAPI](https://fastapi.tiangolo.com) | HTTP/WebSocket, UI, стриминг |
 | Frontend | Jinja2 + vanilla JS + `marked` | чат и встраиваемый виджет |
 
@@ -929,6 +942,10 @@ uvicorn LLM_app.main:app --host 127.0.0.1 --port 8000
 - Авторизация: если в `.env` задан `MCP_API_KEY`, каждый запрос должен нести
   заголовок `X-API-Key: <MCP_API_KEY>`; если значение пустое, заголовок не
   нужен
+- Проверка Host: localhost/`127.0.0.1` с портом и без разрешены по умолчанию;
+  за nginx на домене укажите `MCP_ALLOWED_HOSTS` со своими доменами (через
+  запятую) и `MCP_ALLOWED_ORIGINS`, если используется браузерный клиент —
+  иначе MCP ответит `421 Invalid Host header`
 - Если в `.env` изменён `MCP_PATH`, используйте этот путь вместо `/mcp`
 
 #### 2. Добавить сервер в клиент
@@ -1193,9 +1210,9 @@ LLM; судья добавляет `faithfulness / relevance / completeness`.
 кейсы с ошибкой судьи переоцениваются. Чтобы пересчитать судью целиком,
 удалите `eval/results/judge-<run_id>.jsonl` и запустите тот же
 `--run-id --resume`.
-В Docker `EVAL_GENERATOR_MODEL` — это id модели API (по умолчанию берётся
-`GROQ_MODEL`, `OPENROUTER_MODEL` или `LLM_MODEL` в зависимости от
-`LLM_PROVIDER`).
+В Docker `EVAL_GENERATOR_MODEL` — это id модели API: при `LLM_NEMOTRON=True`
+по умолчанию берётся `LLM_NEMOTRON_MODEL`, иначе — `GROQ_MODEL`,
+`OPENROUTER_MODEL` или `LLM_MODEL` в зависимости от `LLM_PROVIDER`.
 
 ---
 
@@ -1274,10 +1291,10 @@ python -m unittest discover -s tests  # тесты метрик, без сети
 | Переменная | По умолчанию | Назначение |
 |---|---|---|
 | `LLM_PROVIDER` | `custom` | `openrouter`, `groq` или `custom` — провайдер API при `LLM_NEMOTRON=False` |
-| `LLM_NEMOTRON` | `True` | `True` — принудительно все роли на бесплатную Nemotron в OpenRouter (`LLM_NEMOTRON_MODEL`), `LLM_PROVIDER`/`LLM_MODEL*` игнорируются; `False` — обычный режим `LLM_PROVIDER` |
+| `LLM_NEMOTRON` | `True` | `True` — все роли LLM чата и RAG (`main`, `extract`, `grader`; шаги `#1/#4/#5/#9`) принудительно на бесплатную Nemotron в OpenRouter (`LLM_NEMOTRON_MODEL`), `LLM_PROVIDER`/`LLM_MODEL*` игнорируются; `False` — обычный режим `LLM_PROVIDER` |
 | `OPENROUTER_API_KEY` | — | ключ API для дефолтной схемы OpenRouter / Nemotron |
 | `LLM_API_BASE_URL` / `LLM_API_KEY` | — | endpoint и ключ при `LLM_NEMOTRON=False` + `LLM_PROVIDER=custom` (например DeepSeek) |
-| `LLM_MODEL` / `LLM_MODEL_EXTRACT` / `LLM_MODEL_GRADER` | `deepseek-v4-pro` / `deepseek-flash` / `deepseek-v4-pro` | модели на роли при `custom` |
+| `LLM_MODEL` | `deepseek-v4-pro` | модель на все роли при `custom`; `extract`/`grader` наследуют её (`LLM_MODEL_EXTRACT` / `LLM_MODEL_GRADER` — необязательные переопределения) |
 | `OPENROUTER_MODEL` | `nvidia/nemotron-3.5-super-vl:free` | модель API для дефолтной схемы Nemotron и `LLM_PROVIDER=openrouter` |
 | `GROQ_MODEL` | `llama-3.3-70b-versatile` | модель API при `LLM_PROVIDER=groq` |
 | `LLM_API_PREDICT_MULTIPLIER` | `6` | множитель лимита токенов по умолчанию: reasoning-модели тратят его на «размышления» |
@@ -1305,15 +1322,16 @@ python -m unittest discover -s tests  # тесты метрик, без сети
 
 | Модель | Где работает | Роль |
 |---|---|---|
-| `intfloat/multilingual-e5-large` | локально, CPU | эмбеддинги RAG для запросов и индексации |
-| `nvidia/nemotron-3.5-super-vl:free` | OpenRouter (`OPENROUTER_*`), OpenAI-совместимый API | все роли LLM: `main`, `extract`, `grader` |
+| `intfloat/multilingual-e5-large` | локально, CPU | только эмбеддинги RAG: запросы и индексация (не LLM) |
+| `nvidia/nemotron-3.5-super-vl:free` | OpenRouter (`OPENROUTER_*`), OpenAI-совместимый API | все роли LLM чата и RAG (`main`, `extract`, `grader`): `#1 extract`, `#4 generate`, `#5 grade`, `#9 web` |
 | `gemini-3.5-flash-lite` | Google AI Studio (`EVAL_JUDGE_*`) | судья eval другого семейства, 3 запроса/мин |
 
-Все роли LLM (`main`, `extract`, `grader`) идут в один OpenAI-совместимый API.
-По умолчанию `LLM_NEMOTRON=True`: провайдер и модели принудительно переводятся
-на OpenRouter с `LLM_NEMOTRON_MODEL` (`nvidia/nemotron-3.5-super-vl:free`),
-адрес и ключ берутся из `OPENROUTER_*`, а поля `LLM_API_EXTRA_BODY*`
-игнорируются. `LLM_NEMOTRON=False` возвращает обычную схему `LLM_PROVIDER`:
+Все роли LLM чата и RAG (`main`, `extract`, `grader`) идут в один
+OpenAI-совместимый API. По умолчанию `LLM_NEMOTRON=True`: провайдер и модели
+всех ролей принудительно переводятся на OpenRouter с `LLM_NEMOTRON_MODEL`
+(`nvidia/nemotron-3.5-super-vl:free`), адрес и ключ берутся из
+`OPENROUTER_*`, а поля `LLM_API_EXTRA_BODY*` игнорируются.
+`LLM_NEMOTRON=False` возвращает обычную схему `LLM_PROVIDER`:
 
 ```env
 LLM_NEMOTRON=False
@@ -1322,14 +1340,15 @@ LLM_PROVIDER=custom      # или openrouter, groq
 
 | провайдер | лимиты | когда выбирать |
 |---|---|---|
-| `openrouter` | общий дневной потолок ~55 запросов на аккаунт для free-моделей (сброс 00:00 UTC) | дефолтная схема: Nemotron через `LLM_NEMOTRON=True` |
-| `custom` | зависит от провайдера; DeepSeek платный, но дешёвый (~центы за прогон) | запасной вариант без free-квот (например DeepSeek) |
+| `openrouter` | free-модели: 20 запросов/мин; 50 запросов/день на аккаунт на free-тарифе, 1000 запросов/день после разового пополнения от $10 (сброс 00:00 UTC; вызовы `:free` кредиты не тратят) | дефолтная схема: Nemotron для чата и RAG через `LLM_NEMOTRON=True` |
+| `custom` | зависит от провайдера; DeepSeek платный | запасной вариант без дневного потолка free-моделей (например DeepSeek) |
 | `groq` | лимит по RPM/TPM, без общего дневного счётчика | если регистрация проходит: демо и eval не отбирают квоту друг у друга |
 
 Для `custom` задаются `LLM_API_BASE_URL` (например
-`https://api.deepseek.com/v1`), `LLM_API_KEY` и модели `LLM_MODEL` /
-`LLM_MODEL_EXTRACT` / `LLM_MODEL_GRADER`. Ничего не привязано к DeepSeek:
-смена провайдера — правка трёх строк. Для `groq` ключ берётся из
+`https://api.deepseek.com/v1`), `LLM_API_KEY` и `LLM_MODEL` (одна модель на
+все роли; `LLM_MODEL_EXTRACT` / `LLM_MODEL_GRADER` — необязательные
+переопределения). Ничего не привязано к DeepSeek: смена провайдера — правка
+трёх строк. Для `groq` ключ берётся из
 `GROQ_API_KEY` (<https://console.groq.com/keys>), модель — из `GROQ_MODEL`.
 Для `openrouter` — `OPENROUTER_API_KEY` (или `openrouter_api_key`) и
 `OPENROUTER_MODEL`. RAG-эмбеддинги остаются локальными, `rag.py`, граф и

@@ -27,11 +27,45 @@ from typing import AsyncIterator
 
 from fastapi import FastAPI
 from mcp.server import MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 MCP_PATH = os.getenv("MCP_PATH", "/mcp").rstrip("/") or "/mcp"
 MCP_API_KEY = os.getenv("MCP_API_KEY", "").strip()
+
+
+def _env_list(name: str) -> list[str]:
+    """Список значений из env через запятую (пустые элементы отбрасываются)."""
+    return [item.strip() for item in os.getenv(name, "").split(",") if item.strip()]
+
+
+# MCP SDK по умолчанию разрешает только Host вида 127.0.0.1:<port>. За nginx
+# (и на внешнем домене) браузер/клиент шлёт Host без порта или свой домен,
+# и SDK отвечает 421 Invalid Host header. Поэтому базовый список включает
+# localhost без порта, а внешние хосты задаются в MCP_ALLOWED_HOSTS
+# (например MCP_ALLOWED_HOSTS=demo.example.com,www.demo.example.com).
+_MCP_ALLOWED_HOSTS = _env_list("MCP_ALLOWED_HOSTS") or [
+    "127.0.0.1",
+    "127.0.0.1:*",
+    "localhost",
+    "localhost:*",
+    "[::1]",
+    "[::1]:*",
+]
+_MCP_ALLOWED_ORIGINS = _env_list("MCP_ALLOWED_ORIGINS") or [
+    "http://127.0.0.1",
+    "http://127.0.0.1:*",
+    "http://localhost",
+    "http://localhost:*",
+    "http://[::1]",
+    "http://[::1]:*",
+]
+_MCP_TRANSPORT_SECURITY = TransportSecuritySettings(
+    enable_dns_rebinding_protection=True,
+    allowed_hosts=_MCP_ALLOWED_HOSTS,
+    allowed_origins=_MCP_ALLOWED_ORIGINS,
+)
 
 mcp = MCPServer(
     "drug-llm",
@@ -64,6 +98,7 @@ mcp = MCPServer(
 MCP_APP = mcp.streamable_http_app(
     streamable_http_path=MCP_PATH,
     stateless_http=True,
+    transport_security=_MCP_TRANSPORT_SECURITY,
 )
 
 
