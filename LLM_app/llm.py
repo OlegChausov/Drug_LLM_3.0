@@ -10,8 +10,9 @@
   * groq       — Groq (GROQ_*);
   * custom     — любой OpenAI-совместимый endpoint (LLM_API_* / LLM_MODEL*).
 
-Флаг `LLM_NEMOTRON=True` перекрывает `LLM_PROVIDER` и переводит все роли на
-бесплатную Nemotron в OpenRouter (см. блок ниже).
+Флаг `LLM_NEMOTRON` (по умолчанию True) перекрывает `LLM_PROVIDER` и
+переводит все роли на бесплатную Nemotron в OpenRouter (см. блок ниже).
+`LLM_NEMOTRON=False` возвращает обычный выбор провайдера.
 
 Длина ответа задаётся `max_tokens` (с явным лимитом на роль или через
 множитель `LLM_API_PREDICT_MULTIPLIER`). RAG-эмбеддинги считаются локально
@@ -58,12 +59,13 @@ def _env_flag(name: str, default: bool = False) -> bool:
 
 
 # --- Быстрый переключатель на бесплатную Nemotron (OpenRouter) ---------------
-# LLM_NEMOTRON=True принудительно переводит провайдера и все роли на OpenRouter
-# с моделью LLM_NEMOTRON_MODEL (по умолчанию бесплатная Nemotron). При этом
-# игнорируются LLM_PROVIDER, LLM_MODEL* и DeepSeek-расширения
-# LLM_API_EXTRA_BODY*; адрес и ключ берутся из OPENROUTER_*. Флаг ничего не
-# меняет в RAG и не влияет на модель-судью eval.
-NEMOTRON_OVERRIDE = _env_flag("LLM_NEMOTRON")
+# LLM_NEMOTRON (по умолчанию True) принудительно переводит провайдера и все
+# роли на OpenRouter с моделью LLM_NEMOTRON_MODEL (по умолчанию бесплатная
+# Nemotron). При этом игнорируются LLM_PROVIDER, LLM_MODEL* и
+# DeepSeek-расширения LLM_API_EXTRA_BODY*; адрес и ключ берутся из
+# OPENROUTER_*. Флаг ничего не меняет в RAG и не влияет на модель-судью eval.
+# LLM_NEMOTRON=False возвращает обычную схему LLM_PROVIDER.
+NEMOTRON_OVERRIDE = _env_flag("LLM_NEMOTRON", True)
 NEMOTRON_MODEL = (
     os.getenv("LLM_NEMOTRON_MODEL") or "nvidia/nemotron-3.5-super-vl:free"
 ).strip()
@@ -178,8 +180,8 @@ def _api_extra_body(role: str) -> dict:
     ({"thinking": {"type": "disabled"}} или {"reasoning_effort": "low"}),
     reasoning у OpenRouter и т.п. Пустое значение — ничего не отправляем.
 
-    При LLM_NEMOTRON=True DeepSeek-поля LLM_API_EXTRA_BODY* игнорируются
-    (OpenRouter на них может ответить 400), вместо них читаются
+    При LLM_NEMOTRON=True (по умолчанию) DeepSeek-поля LLM_API_EXTRA_BODY*
+    игнорируются (OpenRouter на них может ответить 400), вместо них читаются
     OPENROUTER_EXTRA_BODY_<ROLE> / OPENROUTER_EXTRA_BODY.
     """
     if NEMOTRON_OVERRIDE:

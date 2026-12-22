@@ -165,8 +165,9 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def _api_prefix() -> str:
     """Префикс env-переменных активного API-провайдера."""
-    # Флаг Nemotron перекрывает LLM_PROVIDER так же, как в LLM_app/llm.py.
-    if _flag_env("LLM_NEMOTRON"):
+    # Флаг Nemotron (по умолчанию True) перекрывает LLM_PROVIDER так же,
+    # как в LLM_app/llm.py.
+    if _flag_env("LLM_NEMOTRON", True):
         return "OPENROUTER"
     provider = _env("LLM_PROVIDER", "custom").strip().lower()
     if provider == "groq":
@@ -197,7 +198,7 @@ def _set_generator_model(model: str) -> None:
     # Имена переменных считаем до возможного отключения флага: при
     # LLM_NEMOTRON=True активны OPENROUTER_*.
     names = [_api_env_name(name) for name in ("MODEL", "MODEL_EXTRACT", "MODEL_GRADER")]
-    if _flag_env("LLM_NEMOTRON"):
+    if _flag_env("LLM_NEMOTRON", True):
         # Явная модель важнее бесплатной Nemotron, но провайдер оставляем
         # OpenRouter: иначе ключ и base URL не совпадут с OPENROUTER_MODEL.
         os.environ["LLM_NEMOTRON"] = "False"
@@ -465,7 +466,7 @@ async def _main(args: argparse.Namespace) -> int:
     init_tracing(project_name=_env("EVAL_PHOENIX_PROJECT", "drug-llm-eval"))
 
     generator_model = args.generator_model or _env(_api_env_name("MODEL"), "")
-    if not generator_model and _flag_env("LLM_NEMOTRON"):
+    if not generator_model and _flag_env("LLM_NEMOTRON", True):
         generator_model = _env("LLM_NEMOTRON_MODEL") or NEMOTRON_DEFAULT_MODEL
 
     started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")

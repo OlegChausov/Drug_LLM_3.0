@@ -11,10 +11,19 @@ leaflets (**Qdrant**) plus a typed knowledge graph of drug–ingredient–effect
 relations (**Neo4j**). If the retrieved context is not enough, the assistant
 either says so or falls back to a web search with an explicit source block.
 
-The LLM runs through an **OpenAI-compatible API** — DeepSeek (`custom`
-provider) is the default setup. OpenRouter and Groq are supported as
-alternatives; switching is a matter of changing `LLM_PROVIDER` and the
-provider variables in `.env`, with no code changes. Embeddings stay local.
+The LLM runs through an **OpenAI-compatible API** — OpenRouter with
+`nvidia/nemotron-3.5-super-vl:free` is the default setup (`LLM_NEMOTRON=True`).
+Groq and any custom OpenAI-compatible endpoint (for example DeepSeek) are
+supported as alternatives via `LLM_NEMOTRON=False` and the `LLM_PROVIDER`
+variables in `.env`, with no code changes. Embeddings stay local.
+
+The project uses **three models**:
+
+- `intfloat/multilingual-e5-large` — local RAG embeddings (CPU);
+- `nvidia/nemotron-3.5-super-vl:free` via OpenRouter — all LLM roles
+  (`main`, `extract`, `grader`);
+- `gemini-3.5-flash-lite` via Google AI Studio — eval judge of a different
+  family, limited to 3 requests/min (`EVAL_JUDGE_MIN_INTERVAL=21`).
 
 > ⚠️ **Not a substitute for a doctor.** For severe depression or suicidal
 > thoughts, contact emergency services. The assistant is designed to redirect
@@ -25,9 +34,11 @@ provider variables in `.env`, with no code changes. Embeddings stay local.
 ## What's new in 3.0 (continuation of 2.0)
 
 - **Moved to remote LLM models.** The local Ollama runtime was replaced with
-  OpenAI-compatible APIs: DeepSeek (`custom` provider) is used by default,
-  OpenRouter and Groq are supported as alternatives. Switching is a single
-  `LLM_PROVIDER` variable in `.env`; RAG embeddings remain local.
+  OpenAI-compatible APIs: OpenRouter + Nemotron
+  (`nvidia/nemotron-3.5-super-vl:free`) is the default for all roles
+  (`LLM_NEMOTRON=True`); Groq and a custom endpoint (e.g. DeepSeek) are
+  supported as alternatives. Switching is a single flag or `LLM_PROVIDER` in
+  `.env`; RAG embeddings (`intfloat/multilingual-e5-large`) remain local.
 - **MCP server for third-party clients.** The FastAPI app exposes a standard
   Streamable HTTP MCP endpoint at `/mcp` with two tools: `rag_search`
   (retrieved context as text) and `ask_assistant` (full pipeline answer). Any
@@ -91,12 +102,13 @@ provider variables in `.env`, with no code changes. Embeddings stay local.
 
 | Layer | Technology | Role |
 |---|---|---|
-| LLM | OpenAI-compatible API (DeepSeek by default) | chat, JSON mode, streaming |
+| LLM | OpenRouter / `nvidia/nemotron-3.5-super-vl:free` (OpenAI-compatible API) | chat, JSON mode, streaming (all roles) |
+| Eval judge | Google AI Studio / `gemini-3.5-flash-lite` | faithfulness, relevance, completeness (≤3 requests/min) |
 | Orchestration | [LangGraph](https://langchain-ai.github.io/langgraph/) | the `#0–#10` turn graph |
 | LLM client | `langchain-openai` | prompts, JSON mode, streaming |
 | Vector search | [Qdrant](https://qdrant.tech) | leaflet chunks and embeddings |
 | Knowledge graph | [Neo4j](https://neo4j.com) | typed drug relations |
-| Embeddings | `intfloat/multilingual-e5-large` | shared by indexing and queries |
+| Embeddings | `intfloat/multilingual-e5-large` (local, CPU) | shared by indexing and queries |
 | Backend | [FastAPI](https://fastapi.tiangolo.com) | HTTP/WebSocket, UI, streaming |
 | Frontend | Jinja2 + vanilla JS + `marked` | chat and embeddable widget |
 
@@ -337,7 +349,8 @@ If the client cannot connect:
 ## Requirements
 
 - Docker Engine 24+ / Docker Desktop with Compose v2
-- An LLM API key (DeepSeek by default, or OpenRouter / Groq)
+- API keys: `OPENROUTER_API_KEY` for the default OpenRouter / Nemotron setup;
+  `EVAL_JUDGE_API_KEY` for the Gemini eval judge (optional with `--no-judge`)
 - RAM: 8 GB minimum, 16 GB recommended
 - Disk: ~2 GB for databases + ~2 GB for the embedding model cache
 - Free ports: `80` (nginx in the `full` profile), `8000`, `6333`, `6334`, `7474`, `7687`
@@ -363,8 +376,11 @@ At minimum, check:
 
 - `NEO4J_PASSWORD` — at least 8 characters, Latin letters/digits/`_` only
   (no `$`, quotes or spaces).
-- `LLM_API_KEY` — API key for the active provider (`custom`/DeepSeek by
-  default; `OPENROUTER_API_KEY` or `GROQ_API_KEY` for those providers).
+- `OPENROUTER_API_KEY` — API key for the default OpenRouter / Nemotron setup.
+- `EVAL_JUDGE_API_KEY` — optional; key for the Gemini eval judge (without it
+  run eval with `--no-judge`).
+- `LLM_API_KEY` / `GROQ_API_KEY` — only if you set `LLM_NEMOTRON=False` and
+  switch to `custom` / `groq`.
 - `TAVILY_API_KEY` — optional; without it the web branch is disabled.
 - `HF_TOKEN` — optional for the public dataset.
 
@@ -500,7 +516,7 @@ python -m eval --limit 5
 
 Five cases ≈ 15 LLM calls and ~3–4 minutes: the judge is throttled by
 `EVAL_JUDGE_MIN_INTERVAL=21` s to stay inside the Google free tier
-(≈3 requests/min). Eval traces go to a separate `drug-llm-eval` project, so
+(3 requests/min). Eval traces go to a separate `drug-llm-eval` project, so
 live traffic and eval never mix in the dashboard.
 
 What the report `eval/results/report-<run_id>.md` contains:
@@ -533,17 +549,20 @@ The main variables are documented in `.env.example`. The most important ones:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `LLM_PROVIDER` | `custom` | `openrouter`, `groq` or `custom` — selects the API provider for all roles |
-| `LLM_NEMOTRON` | `False` | `True` — force all roles to the free Nemotron on OpenRouter (`LLM_NEMOTRON_MODEL`), ignoring `LLM_PROVIDER`/`LLM_MODEL*`; `False` — normal mode |
-| `LLM_API_BASE_URL` / `LLM_API_KEY` | — | endpoint and key when `LLM_PROVIDER=custom` (DeepSeek by default) |
+| `LLM_PROVIDER` | `custom` | `openrouter`, `groq` or `custom` — selects the API provider when `LLM_NEMOTRON=False` |
+| `LLM_NEMOTRON` | `True` | `True` — all roles are forced to the free Nemotron on OpenRouter (`LLM_NEMOTRON_MODEL`), ignoring `LLM_PROVIDER`/`LLM_MODEL*`; `False` — normal `LLM_PROVIDER` mode |
+| `OPENROUTER_API_KEY` | — | API key for the default OpenRouter / Nemotron setup |
+| `LLM_API_BASE_URL` / `LLM_API_KEY` | — | endpoint and key when `LLM_NEMOTRON=False` + `LLM_PROVIDER=custom` (e.g. DeepSeek) |
 | `LLM_MODEL` / `LLM_MODEL_EXTRACT` / `LLM_MODEL_GRADER` | `deepseek-v4-pro` / `deepseek-flash` / `deepseek-v4-pro` | per-role models for `custom` |
-| `OPENROUTER_MODEL` | `nvidia/nemotron-3.5-super-vl:free` | API model when `LLM_PROVIDER=openrouter` |
+| `OPENROUTER_MODEL` | `nvidia/nemotron-3.5-super-vl:free` | API model for the default Nemotron setup and `LLM_PROVIDER=openrouter` |
 | `GROQ_MODEL` | `llama-3.3-70b-versatile` | API model when `LLM_PROVIDER=groq` |
 | `LLM_API_PREDICT_MULTIPLIER` | `6` | multiplies the fallback token limit: reasoning models spend it on thinking |
 | `LLM_API_MAX_TOKENS` / `_EXTRACT` / `_GRADER` | `2048` / `1024` / `512` | explicit per-role token limits for `custom` (override the multiplier) |
 | `OPENROUTER_MAX_TOKENS` / `_EXTRACT` / `_GRADER` | `4096` / `4000` / `2500` | same for OpenRouter |
 | `GROQ_MAX_TOKENS` / `_EXTRACT` / `_GRADER` | `2048` / `1024` / `512` | same for Groq |
-| `LLM_API_EXTRA_BODY_*` | see `.env.example` | optional provider-specific JSON fields (e.g. DeepSeek thinking mode) |
+| `LLM_API_EXTRA_BODY_*` | see `.env.example` | optional provider-specific JSON fields for `custom` (e.g. DeepSeek thinking mode) |
+| `EVAL_JUDGE_MODEL` | `gemini-3.5-flash-lite` | eval judge model (Google AI Studio, different family) |
+| `EVAL_JUDGE_MIN_INTERVAL` | `21` | pause between judge calls, seconds (free tier: 3 requests/min) |
 | `LLM_API_FORCE_IPV4` | `1` | force IPv4 for API HTTP transport (avoids IPv6 timeout under VPN) |
 | `LLM_MAX_CONCURRENT` | `2` | how many LLM calls may run at once |
 | `LLM_REQUESTS_CONCURRENT` | `4` | how many whole requests are served at once |
@@ -556,27 +575,31 @@ The main variables are documented in `.env.example`. The most important ones:
 | `HF_REPO_ID` | `OlegChausov/drug-llm-storage` | dataset with the databases |
 | `DEEP_SEEK_API_KEY` | empty | ETL only; not needed at runtime |
 
-### LLM provider: OpenRouter, Groq or custom
+### Models and LLM provider
 
-All roles (`main`, `extract`, `grader`) use one OpenAI-compatible API selected
-by a single line in `.env`:
+The project uses three models:
+
+| Model | Where it runs | Role |
+|---|---|---|
+| `intfloat/multilingual-e5-large` | local, CPU | RAG embeddings for queries and indexing |
+| `nvidia/nemotron-3.5-super-vl:free` | OpenRouter (`OPENROUTER_*`), OpenAI-compatible API | all LLM roles: `main`, `extract`, `grader` |
+| `gemini-3.5-flash-lite` | Google AI Studio (`EVAL_JUDGE_*`) | eval judge of a different family, 3 requests/min |
+
+All LLM roles (`main`, `extract`, `grader`) use one OpenAI-compatible API. By
+default `LLM_NEMOTRON=True`: the provider and models are forced to OpenRouter
+with `LLM_NEMOTRON_MODEL` (`nvidia/nemotron-3.5-super-vl:free`), the endpoint
+and key come from `OPENROUTER_*`, and `LLM_API_EXTRA_BODY*` fields are ignored.
+`LLM_NEMOTRON=False` returns to the normal `LLM_PROVIDER` setup:
 
 ```env
+LLM_NEMOTRON=False
 LLM_PROVIDER=custom      # or openrouter, groq
 ```
 
-For a quick switch to a free model without touching the provider block, set
-`LLM_NEMOTRON=True`: all roles are forced to OpenRouter with
-`LLM_NEMOTRON_MODEL` (`nvidia/nemotron-3.5-super-vl:free` by default), the
-endpoint and key come from `OPENROUTER_*`, and DeepSeek's
-`LLM_API_EXTRA_BODY*` fields are ignored. The eval judge is not affected;
-`LLM_NEMOTRON=False` returns to the normal `LLM_PROVIDER` setup. An explicit
-`python -m eval --generator-model ...` still wins over the flag.
-
 | provider | quota | when to pick it |
 |---|---|---|
-| `custom` | depends on the provider; DeepSeek is paid but cheap (cents per eval run) | a predictable API without VPN or free-tier caps — the current setup |
-| `openrouter` | shared daily cap of ~55 requests per account for free models (resets 00:00 UTC) | you need a specific free model id from the OpenRouter catalog |
+| `openrouter` | shared daily cap of ~55 requests per account for free models (resets 00:00 UTC) | the default setup: Nemotron via `LLM_NEMOTRON=True` |
+| `custom` | depends on the provider; DeepSeek is paid but cheap (cents per eval run) | fallback without free-tier caps (e.g. DeepSeek) |
 | `groq` | RPM/TPM limits, no shared daily counter | if signup goes through: demo and eval do not take quota from each other |
 
 For `custom` set `LLM_API_BASE_URL` (for example `https://api.deepseek.com/v1`),
@@ -587,12 +610,15 @@ three-line change. For `groq` the key comes from `GROQ_API_KEY`
 `openrouter` use `OPENROUTER_API_KEY` (or `openrouter_api_key`) and
 `OPENROUTER_MODEL`. RAG embeddings stay local, and `rag.py`, the graph and the
 prompts are unchanged. If the model does not accept `response_format=json_object`,
-set `LLM_API_JSON_MODE=0`.
+set `LLM_API_JSON_MODE=0`. An explicit `python -m eval --generator-model ...`
+wins over `LLM_NEMOTRON`.
 
-The eval judge is configured separately and should be of a different family than
-the generator. Any OpenAI-compatible endpoint works: Google AI Studio
+The eval judge is configured separately and must be of a different family than
+the generator: `gemini-3.5-flash-lite` via Google AI Studio
 (`EVAL_JUDGE_API_URL=https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`,
-key in `EVAL_JUDGE_API_KEY`; needs a VPN locally, not on EC2) or OpenRouter
+key in `EVAL_JUDGE_API_KEY`; needs a VPN locally, not on EC2). The free tier
+allows about 3 requests/min, hence `EVAL_JUDGE_MIN_INTERVAL=21` s. Any other
+OpenAI-compatible endpoint also works, for example OpenRouter
 (`z-ai/glm-5.3:free`, no VPN; if the URL contains `openrouter.ai` and
 `EVAL_JUDGE_API_KEY` is empty, `OPENROUTER_API_KEY` is used). On `429` the
 judge retries with backoff (`EVAL_JUDGE_MAX_RETRIES`, `EVAL_JUDGE_RETRY_BACKOFF`)
@@ -702,10 +728,19 @@ Drug LLM 3.0 — продолжение версии **Drug LLM 2.0**. Это RA
 **Neo4j**. Если найденного контекста не хватает, ассистент либо честно
 говорит об этом, либо уходит в веб-поиск и показывает источники.
 
-LLM работает через **OpenAI-совместимый API** — по умолчанию DeepSeek
-(провайдер `custom`). Альтернативы — OpenRouter и Groq; переключение делается
-переменной `LLM_PROVIDER` и настройками провайдера в `.env`, без правок кода.
+LLM работает через **OpenAI-совместимый API** — по умолчанию OpenRouter с
+`nvidia/nemotron-3.5-super-vl:free` (`LLM_NEMOTRON=True`). Альтернативы —
+Groq и любой кастомный OpenAI-совместимый endpoint (например DeepSeek) через
+`LLM_NEMOTRON=False` и переменные `LLM_PROVIDER` в `.env`, без правок кода.
 Эмбеддинги считаются локально.
+
+В проекте используются **три модели**:
+
+- `intfloat/multilingual-e5-large` — локальные эмбеддинги RAG (CPU);
+- `nvidia/nemotron-3.5-super-vl:free` через OpenRouter — все роли LLM
+  (`main`, `extract`, `grader`);
+- `gemini-3.5-flash-lite` через Google AI Studio — судья eval другого
+  семейства с лимитом 3 запроса/мин (`EVAL_JUDGE_MIN_INTERVAL=21`).
 
 > ⚠️ **Это не замена врачу.** При тяжёлой депрессии или мыслях о суициде
 > обращайтесь в экстренные службы. Ассистент специально направляет к
@@ -716,9 +751,11 @@ LLM работает через **OpenAI-совместимый API** — по �
 ## Что нового в 3.0 (продолжение 2.0)
 
 - **Перенос на удалённые LLM-модели.** Локальный рантайм Ollama заменён
-  OpenAI-совместимыми API: по умолчанию используется DeepSeek (провайдер
-  `custom`), альтернативы — OpenRouter и Groq. Переключение — одна переменная
-  `LLM_PROVIDER` в `.env`; эмбеддинги RAG остаются локальными.
+  OpenAI-совместимыми API: по умолчанию все роли идут через OpenRouter +
+  Nemotron (`nvidia/nemotron-3.5-super-vl:free`, `LLM_NEMOTRON=True`);
+  альтернативы — Groq и кастомный endpoint (например DeepSeek).
+  Переключение — один флаг или `LLM_PROVIDER` в `.env`; эмбеддинги RAG
+  (`intfloat/multilingual-e5-large`) остаются локальными.
 - **MCP-сервер для сторонних клиентов.** Приложение FastAPI отдаёт
   стандартный Streamable HTTP MCP endpoint `/mcp` с двумя инструментами:
   `rag_search` (найденный контекст текстом) и `ask_assistant` (полный ответ
@@ -783,12 +820,13 @@ LLM работает через **OpenAI-совместимый API** — по �
 
 | Слой | Технология | Роль |
 |---|---|---|
-| LLM | OpenAI-совместимый API (по умолчанию DeepSeek) | чат, JSON-режим, стриминг |
+| LLM | OpenRouter / `nvidia/nemotron-3.5-super-vl:free` (OpenAI-совместимый API) | чат, JSON-режим, стриминг (все роли) |
+| Судья eval | Google AI Studio / `gemini-3.5-flash-lite` | faithfulness, relevance, completeness (≤3 запроса/мин) |
 | Оркестрация | [LangGraph](https://langchain-ai.github.io/langgraph/) | граф хода `#0–#10` |
 | Клиент LLM | `langchain-openai` | промпты, JSON-режим, стриминг |
 | Векторный поиск | [Qdrant](https://qdrant.tech) | чанки инструкций и эмбеддинги |
 | Граф знаний | [Neo4j](https://neo4j.com) | типизированные связи препаратов |
-| Эмбеддинги | `intfloat/multilingual-e5-large` | общие для индексации и запросов |
+| Эмбеддинги | `intfloat/multilingual-e5-large` (локально, CPU) | общие для индексации и запросов |
 | Backend | [FastAPI](https://fastapi.tiangolo.com) | HTTP/WebSocket, UI, стриминг |
 | Frontend | Jinja2 + vanilla JS + `marked` | чат и встраиваемый виджет |
 
@@ -1031,7 +1069,8 @@ UI для удалённых MCP — выберите «Streamable HTTP», вс�
 ## Требования
 
 - Docker Engine 24+ / Docker Desktop с Compose v2
-- Ключ LLM API (по умолчанию DeepSeek, либо OpenRouter / Groq)
+- Ключи API: `OPENROUTER_API_KEY` для дефолтной схемы OpenRouter / Nemotron;
+  `EVAL_JUDGE_API_KEY` для судьи eval Gemini (опционально при `--no-judge`)
 - RAM: минимум 8 ГБ, рекомендуется 16 ГБ
 - Диск: ~2 ГБ под базы + ~2 ГБ под кэш модели эмбеддингов
 - Свободные порты: `80` (nginx в профиле `full`), `8000`, `6333`, `6334`, `7474`, `7687`
@@ -1057,8 +1096,11 @@ cp .env.example .env      # Windows: copy .env.example .env
 
 - `NEO4J_PASSWORD` — не короче 8 символов, только латиница, цифры и `_`
   (без `$`, кавычек и пробелов).
-- `LLM_API_KEY` — ключ активного провайдера (`custom`/DeepSeek по умолчанию;
-  `OPENROUTER_API_KEY` или `GROQ_API_KEY` для соответствующих провайдеров).
+- `OPENROUTER_API_KEY` — ключ API для дефолтной схемы OpenRouter / Nemotron.
+- `EVAL_JUDGE_API_KEY` — опционально; ключ судьи eval Gemini (без него
+  запускайте eval с `--no-judge`).
+- `LLM_API_KEY` / `GROQ_API_KEY` — только если поставить `LLM_NEMOTRON=False`
+  и переключиться на `custom` / `groq`.
 - `TAVILY_API_KEY` — опционально; без него веб-ветка отключена.
 - `HF_TOKEN` — опционально для публичного датасета.
 
@@ -1198,7 +1240,7 @@ python -m eval --limit 5
 
 Пять кейсов ≈ 15 LLM-вызовов и ~4–5 минут: судья вызывается с паузой
 `EVAL_JUDGE_MIN_INTERVAL=21` с, чтобы уложиться в лимит Google free
-(≈3 запроса/мин). Трейсы прогона идут в отдельный проект `drug-llm-eval`,
+(3 запроса/мин). Трейсы прогона идут в отдельный проект `drug-llm-eval`,
 поэтому живой трафик и eval в дашборде не смешиваются.
 
 Что появляется в отчёте `eval/results/report-<run_id>.md`:
@@ -1231,17 +1273,20 @@ python -m unittest discover -s tests  # тесты метрик, без сети
 
 | Переменная | По умолчанию | Назначение |
 |---|---|---|
-| `LLM_PROVIDER` | `custom` | `openrouter`, `groq` или `custom` — провайдер API для всех ролей |
-| `LLM_NEMOTRON` | `False` | `True` — принудительно все роли на бесплатную Nemotron в OpenRouter (`LLM_NEMOTRON_MODEL`), `LLM_PROVIDER`/`LLM_MODEL*` игнорируются; `False` — обычный режим |
-| `LLM_API_BASE_URL` / `LLM_API_KEY` | — | endpoint и ключ при `LLM_PROVIDER=custom` (по умолчанию DeepSeek) |
+| `LLM_PROVIDER` | `custom` | `openrouter`, `groq` или `custom` — провайдер API при `LLM_NEMOTRON=False` |
+| `LLM_NEMOTRON` | `True` | `True` — принудительно все роли на бесплатную Nemotron в OpenRouter (`LLM_NEMOTRON_MODEL`), `LLM_PROVIDER`/`LLM_MODEL*` игнорируются; `False` — обычный режим `LLM_PROVIDER` |
+| `OPENROUTER_API_KEY` | — | ключ API для дефолтной схемы OpenRouter / Nemotron |
+| `LLM_API_BASE_URL` / `LLM_API_KEY` | — | endpoint и ключ при `LLM_NEMOTRON=False` + `LLM_PROVIDER=custom` (например DeepSeek) |
 | `LLM_MODEL` / `LLM_MODEL_EXTRACT` / `LLM_MODEL_GRADER` | `deepseek-v4-pro` / `deepseek-flash` / `deepseek-v4-pro` | модели на роли при `custom` |
-| `OPENROUTER_MODEL` | `nvidia/nemotron-3.5-super-vl:free` | модель API при `LLM_PROVIDER=openrouter` |
+| `OPENROUTER_MODEL` | `nvidia/nemotron-3.5-super-vl:free` | модель API для дефолтной схемы Nemotron и `LLM_PROVIDER=openrouter` |
 | `GROQ_MODEL` | `llama-3.3-70b-versatile` | модель API при `LLM_PROVIDER=groq` |
 | `LLM_API_PREDICT_MULTIPLIER` | `6` | множитель лимита токенов по умолчанию: reasoning-модели тратят его на «размышления» |
 | `LLM_API_MAX_TOKENS` / `_EXTRACT` / `_GRADER` | `2048` / `1024` / `512` | явный лимит токенов на роль при `custom` (перекрывает множитель) |
 | `OPENROUTER_MAX_TOKENS` / `_EXTRACT` / `_GRADER` | `4096` / `4000` / `2500` | то же для OpenRouter |
 | `GROQ_MAX_TOKENS` / `_EXTRACT` / `_GRADER` | `2048` / `1024` / `512` | то же для Groq |
-| `LLM_API_EXTRA_BODY_*` | см. `.env.example` | опциональные JSON-поля провайдера (например, режим мышления DeepSeek) |
+| `LLM_API_EXTRA_BODY_*` | см. `.env.example` | опциональные JSON-поля провайдера для `custom` (например, режим мышления DeepSeek) |
+| `EVAL_JUDGE_MODEL` | `gemini-3.5-flash-lite` | модель-судья eval (Google AI Studio, другое семейство) |
+| `EVAL_JUDGE_MIN_INTERVAL` | `21` | пауза между вызовами судьи, с (free-тариф: 3 запроса/мин) |
 | `LLM_API_FORCE_IPV4` | `1` | IPv4-транспорт для API (убирает IPv6-таймаут под VPN) |
 | `LLM_MAX_CONCURRENT` | `2` | сколько LLM-вызовов идёт одновременно |
 | `LLM_REQUESTS_CONCURRENT` | `4` | сколько запросов обслуживается целиком одновременно |
@@ -1254,27 +1299,31 @@ python -m unittest discover -s tests  # тесты метрик, без сети
 | `HF_REPO_ID` | `OlegChausov/drug-llm-storage` | датасет с базами |
 | `DEEP_SEEK_API_KEY` | пусто | только для ETL; рантайму не нужен |
 
-### Провайдер LLM: OpenRouter, Groq или custom
+### Модели и провайдер LLM
 
-Все роли (`main`, `extract`, `grader`) идут в один OpenAI-совместимый API,
-выбираемый одной строкой в `.env`:
+В проекте используются три модели:
+
+| Модель | Где работает | Роль |
+|---|---|---|
+| `intfloat/multilingual-e5-large` | локально, CPU | эмбеддинги RAG для запросов и индексации |
+| `nvidia/nemotron-3.5-super-vl:free` | OpenRouter (`OPENROUTER_*`), OpenAI-совместимый API | все роли LLM: `main`, `extract`, `grader` |
+| `gemini-3.5-flash-lite` | Google AI Studio (`EVAL_JUDGE_*`) | судья eval другого семейства, 3 запроса/мин |
+
+Все роли LLM (`main`, `extract`, `grader`) идут в один OpenAI-совместимый API.
+По умолчанию `LLM_NEMOTRON=True`: провайдер и модели принудительно переводятся
+на OpenRouter с `LLM_NEMOTRON_MODEL` (`nvidia/nemotron-3.5-super-vl:free`),
+адрес и ключ берутся из `OPENROUTER_*`, а поля `LLM_API_EXTRA_BODY*`
+игнорируются. `LLM_NEMOTRON=False` возвращает обычную схему `LLM_PROVIDER`:
 
 ```env
+LLM_NEMOTRON=False
 LLM_PROVIDER=custom      # или openrouter, groq
 ```
 
-Чтобы быстро перейти на бесплатную модель, не трогая блок провайдера,
-поставьте `LLM_NEMOTRON=True`: все роли принудительно уходят в OpenRouter с
-моделью `LLM_NEMOTRON_MODEL` (по умолчанию
-`nvidia/nemotron-3.5-super-vl:free`), адрес и ключ берутся из
-`OPENROUTER_*`, а DeepSeek-поля `LLM_API_EXTRA_BODY*` игнорируются.
-Судья eval не меняется; `LLM_NEMOTRON=False` возвращает обычную схему
-`LLM_PROVIDER`. Явный `python -m eval --generator-model ...` важнее флага.
-
 | провайдер | лимиты | когда выбирать |
 |---|---|---|
-| `custom` | зависит от провайдера; DeepSeek платный, но дешёвый (~центы за прогон) | нужен предсказуемый API без VPN и без free-квот — текущая конфигурация |
-| `openrouter` | общий дневной потолок ~55 запросов на аккаунт для free-моделей (сброс 00:00 UTC) | нужен конкретный free id модели из каталога OpenRouter |
+| `openrouter` | общий дневной потолок ~55 запросов на аккаунт для free-моделей (сброс 00:00 UTC) | дефолтная схема: Nemotron через `LLM_NEMOTRON=True` |
+| `custom` | зависит от провайдера; DeepSeek платный, но дешёвый (~центы за прогон) | запасной вариант без free-квот (например DeepSeek) |
 | `groq` | лимит по RPM/TPM, без общего дневного счётчика | если регистрация проходит: демо и eval не отбирают квоту друг у друга |
 
 Для `custom` задаются `LLM_API_BASE_URL` (например
@@ -1285,12 +1334,15 @@ LLM_PROVIDER=custom      # или openrouter, groq
 Для `openrouter` — `OPENROUTER_API_KEY` (или `openrouter_api_key`) и
 `OPENROUTER_MODEL`. RAG-эмбеддинги остаются локальными, `rag.py`, граф и
 промпты не меняются. Если модель не принимает `response_format=json_object`,
-поставьте `LLM_API_JSON_MODE=0`.
+поставьте `LLM_API_JSON_MODE=0`. Явный
+`python -m eval --generator-model ...` важнее `LLM_NEMOTRON`.
 
 Судья eval настраивается отдельно и должен быть другого семейства, чем
-генератор. Поддерживается любой OpenAI-совместимый endpoint: Google AI Studio
+генератор: `gemini-3.5-flash-lite` через Google AI Studio
 (`EVAL_JUDGE_API_URL=https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`,
-ключ — в `EVAL_JUDGE_API_KEY`; локально нужен VPN, на EC2 нет) или OpenRouter
+ключ — в `EVAL_JUDGE_API_KEY`; локально нужен VPN, на EC2 нет). Free-тариф
+даёт около 3 запросов/мин, поэтому `EVAL_JUDGE_MIN_INTERVAL=21` с. Подходит
+и любой другой OpenAI-совместимый endpoint, например OpenRouter
 (`z-ai/glm-5.3:free`, VPN не нужен; если URL содержит `openrouter.ai`, а
 `EVAL_JUDGE_API_KEY` пуст, берётся `OPENROUTER_API_KEY`). На `429` судья
 повторяет запрос с backoff (`EVAL_JUDGE_MAX_RETRIES`,
