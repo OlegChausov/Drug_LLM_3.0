@@ -22,13 +22,13 @@ jobs:
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           image="ghcr.io/${owner}/drug-llm-app"
-          docker build -f Dockerfile -t "${image}:sha-${GITHUB_SHA}" -t "${image}:latest" .
+          docker build --provenance=false --sbom=false -f Dockerfile -t "${image}:sha-${GITHUB_SHA}" -t "${image}:latest" .
           docker push "${image}:sha-${GITHUB_SHA}"
           docker push "${image}:latest"
       - name: Build and push eval
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           image="ghcr.io/${owner}/drug-llm-eval"
-          docker build -f Dockerfile.eval -t "${image}:sha-${GITHUB_SHA}" -t "${image}:latest" .
+          docker build --provenance=false --sbom=false -f Dockerfile.eval -t "${image}:sha-${GITHUB_SHA}" -t "${image}:latest" .
           docker push "${image}:sha-${GITHUB_SHA}"
           docker push "${image}:latest"
