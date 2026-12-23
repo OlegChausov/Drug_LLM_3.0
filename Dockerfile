@@ -3,17 +3,14 @@ FROM python:3.12.7-slim
 WORKDIR /app
 
 ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    HF_HOME=/root/.cache/huggingface \
-    TOKENIZERS_PARALLELISM=false
+    PYTHONDONTWRITEBYTECODE=1
 
-# System dependencies
+# curl — для healthcheck/отладки.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# All Python deps (torch CPU pinned via --extra-index-url in requirements.txt)
+# Python deps: только HTTP-клиенты, граф и LLM API (без torch/эмбеддингов).
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 

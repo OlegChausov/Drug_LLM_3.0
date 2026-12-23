@@ -16,8 +16,8 @@
 `#9 generate_web`). `LLM_NEMOTRON=False` возвращает обычный выбор провайдера.
 
 Длина ответа задаётся `max_tokens` (с явным лимитом на роль или через
-множитель `LLM_API_PREDICT_MULTIPLIER`). RAG-эмбеддинги считаются локально
-(`intfloat/multilingual-e5-large`) и к провайдеру LLM не относятся.
+множитель `LLM_API_PREDICT_MULTIPLIER`). Отбор RAG-чанков (блок #2)
+выполняет тот же LLM по каталогу Qdrant, без локальных эмбеддингов.
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ def _env_flag(name: str, default: bool = False) -> bool:
 # роли LLM (включая RAG-шаги) на OpenRouter с моделью LLM_NEMOTRON_MODEL
 # (по умолчанию бесплатная Nemotron). При этом игнорируются LLM_PROVIDER,
 # LLM_MODEL* и DeepSeek-расширения LLM_API_EXTRA_BODY*; адрес и ключ берутся
-# из OPENROUTER_*. RAG-эмбеддинги остаются локальными (e5), модель-судья
+# из OPENROUTER_*. Отбор чанков RAG (#2) тоже идёт через LLM, модель-судья
 # eval этим флагом не меняется.
 # LLM_NEMOTRON=False возвращает обычную схему LLM_PROVIDER.
 NEMOTRON_OVERRIDE = _env_flag("LLM_NEMOTRON", True)

@@ -3,13 +3,10 @@ FROM python:3.12.7-slim
 WORKDIR /app
 
 ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    HF_HOME=/root/.cache/huggingface \
-    TOKENIZERS_PARALLELISM=false
+    PYTHONDONTWRITEBYTECODE=1
 
-# build-essential нужен torch/sentence-transformers; curl — для отладки.
+# curl — для отладки.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
     curl \
     && rm -rf /var/lib/apt/lists/*
 

@@ -42,9 +42,14 @@
 Порядок внутри #2:
 
     1. сущности нормализуются и мягко сопоставляются с узлами Neo4j;
-    2. векторный поиск по Qdrant и обход графа идут ПАРАЛЛЕЛЬНО;
+    2. LLM-поиск по каталогу чанков Qdrant (Nemotron выбирает релевантные
+       фрагменты) и обход графа идут ПАРАЛЛЕЛЬНО;
     3. чанки обеих веток дедуплицируются по id точки Qdrant;
     4. остаётся не больше MAX_TOTAL_CHUNKS — это и увидит #4.
+
+    Локальной модели эмбеддингов и векторного запроса в Qdrant больше нет:
+    каталог (id + документ/раздел + начало текста чанков) подаётся Nemotron,
+    он возвращает id нужных фрагментов. Логика графа не меняется.
 
 Граф работает как индекс: он не отдаёт текст сам, а говорит, какие чанки
 подтверждают найденные связи (`r.chunk_ids`), а тексты берутся из Qdrant по
@@ -60,7 +65,7 @@
   - свойства ребра: chunk_ids, documents, quotes, confidence, fallback.
 
 Нижнеуровневые функции (оставлены публичными для отладки):
-  - _vector_search(question)        → топ-K чанков из Qdrant
+  - _llm_search(question)           → топ-K чанков из Qdrant (выбор Nemotron)
   - resolve_entities(names)         → NER-имена → узлы графа
   - get_graph_expansion(...)        → рёбра графа + их чанки
 """
@@ -69,8 +74,6 @@
 import os
 from dotenv import load_dotenv
 load_dotenv()
-os.environ["HF_HUB_OFFLINE"] = "1"
-os.environ["TRANSFORMERS_OFFLINE"] = "1"
 
 import time
 import asyncio
@@ -80,7 +83,6 @@ import re
 
 
 from qdrant_client import QdrantClient
-from sentence_transformers import SentenceTransformer
 from neo4j import GraphDatabase
 
 # Модель сообщений: #2 (`retrieve`) отдаёт список Chunk, а адаптер `enrich`
@@ -107,9 +109,7 @@ if not NEO4J_PASSWORD:
         "(минимум 8 символов)"
     )
 
-EMBED_MODEL_NAME = os.getenv("EMBED_MODEL_NAME", "intfloat/multilingual-e5-large")
-
-TOP_K_CHUNKS = int(os.getenv("TOP_K_CHUNKS", "5"))
+TOP_K_CHUNKS = int(os.getenv("TOP_K_CHUNKS", "6"))
 
 # [FIX] Общий потолок чанков в промпте: Qdrant (TOP_K_CHUNKS) + граф (GRAPH_TOP_CHUNKS).
 # Без него в промпт уходит 11 чанков (3 из Qdrant + 8 из графа), а градер видит
@@ -117,9 +117,9 @@ TOP_K_CHUNKS = int(os.getenv("TOP_K_CHUNKS", "5"))
 # как «неподтверждённый». См. retrieve().
 MAX_TOTAL_CHUNKS = int(os.getenv("MAX_TOTAL_CHUNKS", "6"))
 
-# Векторная ветка. #2 гибридный: Qdrant ищет по смыслу вопроса, граф — по
-# связям сущностей. RAG_USE_VECTOR=0 оставляет только графовую ветку.
-RAG_USE_VECTOR = os.getenv("RAG_USE_VECTOR", "1").strip().lower() not in {"0", "false", "no", "off"}
+# LLM-ветка. #2 гибридный: Nemotron выбирает чанки по каталогу Qdrant, граф
+# идёт по связям сущностей. RAG_USE_LLM_SEARCH=0 оставляет только графовую ветку.
+RAG_USE_LLM_SEARCH = os.getenv("RAG_USE_LLM_SEARCH", "1").strip().lower() not in {"0", "false", "no", "off"}
 
 # Все типы связей схемы — единственный список на весь модуль: им проверяется
 # ответ модели (#1) и им же задаётся обход «по всем типам», когда тип не
@@ -135,20 +135,8 @@ MAX_ENTITIES = 5
 
 
 # --- Ленивая инициализация ---
-_embed_model = None
 _qdrant = None
 _neo4j_driver = None
-
-
-def get_embed_model():
-    global _embed_model
-    if _embed_model is None:
-        print("📦 Загрузка модели эмбеддингов (ONNX, local)...")
-        _embed_model = SentenceTransformer(
-            EMBED_MODEL_NAME,
-            local_files_only=True,
-        )
-    return _embed_model
 
 
 def get_qdrant():
@@ -394,36 +382,170 @@ async def extract_query(question: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# 2. Векторный поиск в Qdrant
+# 2. LLM-поиск по каталогу чанков Qdrant (выбор Nemotron, без эмбеддингов)
 # ---------------------------------------------------------------------------
-def _vector_search(question: str, top_k: int = TOP_K_CHUNKS) -> list[Chunk]:
-    """Топ-K чанков из Qdrant по смыслу вопроса.
+# Локальной модели эмбеддингов нет: на каждый вопрос Nemotron получает
+# компактный каталог чанков (id + документ/раздел + начало текста) и
+# возвращает id релевантных фрагментов. Каталог кешируется на 10 минут.
+CATALOG_PREVIEW_CHARS = 160
+CHUNK_INDEX_TTL = 600.0
+_chunk_index = {"ts": 0.0, "rows": []}
+
+CHUNK_SEARCH_PROMPT = """\
+Ты — поисковый модуль RAG по инструкциям к лекарственным препаратам.
+По вопросу пользователя выбери из КАТАЛОГА до {top_k} наиболее полезных
+фрагментов, которые помогут ответить точно и полно.
+
+Правила:
+- выбирай только id, реально присутствующие в каталоге;
+- не придумывай id и не выбирай фрагменты других препаратов без нужды;
+- если подходящих фрагментов меньше {top_k}, верни только подходящие;
+- порядок id — от самого важного к менее важному.
+
+Верни ТОЛЬКО валидный JSON без пояснений и markdown:
+{{"chunk_ids": [12, 34]}}
+
+ВОПРОС:
+{question}
+
+КАТАЛОГ ЧАНКОВ (id | документ / раздел: начало текста):
+{catalog}
+"""
+
+
+def _one_line_text(value: str) -> str:
+    """Свернуть переносы/пробелы в одну строку для каталога."""
+    return re.sub(r"\s+", " ", value or "").strip()
+
+
+def _load_chunk_index(force: bool = False) -> list[dict]:
+    """Все чанки Qdrant в память: id, текст, документ, раздел.
+
+    Кеш на CHUNK_INDEX_TTL секунд: коллекция маленькая, но скроллить её
+    на каждый вопрос незачем. force=True — перечитать сразу.
+    """
+    now = time.time()
+    if (
+        not force
+        and _chunk_index["rows"]
+        and (now - _chunk_index["ts"]) < CHUNK_INDEX_TTL
+    ):
+        return _chunk_index["rows"]
+
+    client = get_qdrant()
+    points = []
+    offset = None
+    while True:
+        batch, offset = client.scroll(
+            collection_name=QDRANT_COLLECTION,
+            limit=256,
+            offset=offset,
+            with_payload=True,
+            with_vectors=False,
+        )
+        points.extend(batch)
+        if offset is None:
+            break
+
+    rows = []
+    for point in points:
+        payload = getattr(point, "payload", None) or {}
+        rows.append(
+            {
+                "id": str(getattr(point, "id", "")),
+                "text": str(payload.get("text") or ""),
+                "document": str(payload.get("document") or ""),
+                "section": str(payload.get("section") or ""),
+            }
+        )
+    rows.sort(key=lambda row: (0, int(row["id"])) if row["id"].isdigit() else (1, row["id"]))
+    _chunk_index["rows"] = rows
+    _chunk_index["ts"] = now
+    return rows
+
+
+def parse_chunk_ids(text: str, valid_ids: set[str], limit: int = TOP_K_CHUNKS) -> list[str]:
+    """Разобрать `{"chunk_ids": [...]}` от Nemotron, оставив только id из каталога."""
+    raw = _first_json_object(text)
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return []
+    if not isinstance(data, dict):
+        return []
+
+    raw_ids = data.get("chunk_ids") or data.get("ids") or data.get("chunks") or []
+    if isinstance(raw_ids, (str, int, float)):
+        raw_ids = [raw_ids]
+
+    result: list[str] = []
+    for item in raw_ids:
+        if isinstance(item, dict):
+            item = item.get("id") or item.get("chunk_id") or ""
+        cid = str(item).strip()
+        if cid in valid_ids and cid not in result:
+            result.append(cid)
+        if len(result) >= limit:
+            break
+    return result
+
+
+async def _llm_search(question: str, top_k: int = TOP_K_CHUNKS) -> list[Chunk]:
+    """Топ-K чанков из Qdrant, выбранные Nemotron по каталогу.
 
     id чанка — id точки Qdrant в виде строки: он же лежит числом в
     `r.chunk_ids` графа, поэтому дедупликация между ветками возможна.
+    Ошибки модели/сети не роняют #2: возвращается пустой список, и графовая
+    ветка продолжает работать.
     """
-    model = get_embed_model()
-    client = get_qdrant()
+    try:
+        rows = await asyncio.to_thread(_load_chunk_index)
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> #2 QDRANT INDEX ERROR: {exc}")
+        return []
+    if not rows:
+        return []
 
-    query_vector = model.encode(question).tolist()
-    hits = client.query_points(
-        collection_name=QDRANT_COLLECTION,
-        query=query_vector,
-        limit=top_k,
-        with_payload=True,
-        with_vectors=False,
-    ).points
+    by_id = {row["id"]: row for row in rows}
+    catalog = "\n".join(
+        f"[{row['id']}] {row['document']} / {row['section']}: "
+        f"{_one_line_text(row['text'])[:CATALOG_PREVIEW_CHARS]}"
+        for row in rows
+    )
+    prompt = CHUNK_SEARCH_PROMPT.format(
+        question=question,
+        top_k=top_k,
+        catalog=catalog,
+    )
 
-    return [
-        Chunk(
-            id=str(hit.id),
-            text=(hit.payload or {}).get("text", ""),
-            score=round(float(hit.score), 4),
-            document=(hit.payload or {}).get("document", ""),
-            section=(hit.payload or {}).get("section", ""),
+    try:
+        async with llm_slot("extract"):
+            resp = await extract_llm.ainvoke(prompt)
+        ids = parse_chunk_ids(resp.content, set(by_id), top_k)
+    except Exception as exc:  # noqa: BLE001
+        print(f">>> #2 LLM SEARCH ERROR: {exc}")
+        return []
+
+    if not ids:
+        print(f">>> #2 LLM SEARCH EMPTY: {question!r}")
+        return []
+
+    chunks = []
+    for rank, cid in enumerate(ids):
+        row = by_id[cid]
+        chunks.append(
+            Chunk(
+                id=cid,
+                text=row["text"],
+                score=round(1.0 - rank * 0.01, 4),
+                document=row["document"],
+                section=row["section"],
+            )
         )
-        for hit in hits
-    ]
+    print(f">>> #2 LLM SEARCH: ids={ids}")
+    return chunks
 
 
 # ---------------------------------------------------------------------------
@@ -1023,8 +1145,8 @@ def get_chunks_by_ids(chunk_ids) -> list[Chunk]:
     сам текст лежит в Qdrant. Порядок сохраняется тем, в котором id пришли
     (rank_chunks уже отсортировал их по важности).
 
-    score=0.0 — у графовых чанков нет косинусной близости. При дедупликации
-    с векторной веткой побеждает версия с настоящим score.
+    score=0.0 — у графовых чанков нет оценки LLM-поиска. При дедупликации
+    с LLM-веткой побеждает версия с ненулевым score.
     """
     ids = normalize_chunk_ids(chunk_ids)
     if not ids:
@@ -1072,7 +1194,7 @@ def get_graph_expansion(
       4) рёбра ранжируются, чанки взвешиваются и берётся top-N.
 
     Возвращает {"entities", "types", "edges", "chunks"}, где chunks — уже
-    объекты Chunk (score=0.0: релевантность у графа не косинусная).
+    объекты Chunk (score=0.0: у графовой ветки нет оценки LLM-поиска).
     """
     empty = {"entities": [], "types": [], "edges": [], "chunks": []}
     nodes = resolve_entities(english_names)
@@ -1161,11 +1283,11 @@ async def retrieve(
 
     started = time.time()
 
-    # Векторная ветка — сразу в поток: клиент Qdrant синхронный, а модель
-    # эмбеддингов считает на CPU. Пока она считает, обходим граф.
-    vector_task = (
-        asyncio.create_task(asyncio.to_thread(_vector_search, question))
-        if RAG_USE_VECTOR
+    # LLM-ветка — сразу задачей: каталог Qdrant и вызов Nemotron не должны
+    # блокировать обход графа. Пока Nemotron выбирает чанки, идём по Neo4j.
+    search_task = (
+        asyncio.create_task(_llm_search(question))
+        if RAG_USE_LLM_SEARCH
         else None
     )
 
@@ -1179,24 +1301,24 @@ async def retrieve(
     except Exception as exc:
         print(f">>> #2 GRAPH ERROR: {exc}")
 
-    vector_chunks: list[Chunk] = []
-    if vector_task is not None:
+    search_chunks: list[Chunk] = []
+    if search_task is not None:
         try:
-            vector_chunks = await vector_task
+            search_chunks = await search_task
         except Exception as exc:
-            print(f">>> #2 QDRANT ERROR: {exc}")
+            print(f">>> #2 LLM SEARCH ERROR: {exc}")
 
     # Дедупликация по id точки Qdrant: один и тот же чанк приходит из обеих
-    # веток. Векторные идут первыми, поэтому при совпадении остаётся версия
-    # с настоящим score (у графовых он 0.0).
-    unique = unique_chunks(vector_chunks + graph["chunks"])
+    # веток. Выбранные Nemotron идут первыми, поэтому при совпадении остаётся
+    # версия с ненулевым score (у графовых он 0.0).
+    unique = unique_chunks(search_chunks + graph["chunks"])
     chunks = unique[:MAX_TOTAL_CHUNKS]
 
     matched = [node["name"] for node in graph["entities"]]
     print(
         f">>> #2 GRAPH: matched={matched} types={graph['types']} "
         f"edges={len(graph['edges'])} chunks={len(graph['chunks'])}\n"
-        f">>> #2 CHUNKS: vector={len(vector_chunks)} "
+        f">>> #2 CHUNKS: llm={len(search_chunks)} "
         f"graph={len(graph['chunks'])} -> unique={len(unique)} "
         f"-> kept={len(chunks)} (limit={MAX_TOTAL_CHUNKS}, "
         f"{time.time() - started:.2f}s)"

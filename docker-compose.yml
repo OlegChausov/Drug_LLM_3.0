@@ -1,5 +1,4 @@
-# Фиксированное имя проекта: не зависит от имени каталога,
-# поэтому volume hf_cache (drug_llm_hf_cache) сохраняется после переименования папки.
+# Фиксированное имя проекта: не зависит от имени каталога.
 name: drug_llm
 
 services:
@@ -26,33 +25,6 @@ services:
         (chown -R 1000:1000 /workspace/storage/qdrant_collections 2>/dev/null || chmod -R 777 /workspace/storage/qdrant_collections) &&
         rm -f /workspace/storage/neo4j_data/dbms/auth.ini &&
         touch /workspace/storage/.ready
-      "
-    restart: "no"
-
-  # Один раз скачивает модель эмбеддингов в volume hf_cache. RAG открывает
-  # SentenceTransformer с local_files_only=True, поэтому в контейнере модель
-  # должна лежать в кэше ДО первого запроса, иначе #2 упадёт.
-  # Запускается только вместе с профилями full/eval, которые её используют.
-  hf-init:
-    profiles: ["full", "eval"]
-    image: python:3.12.7-slim
-    container_name: hf-init
-    volumes:
-      - hf_cache:/hf_cache
-    environment:
-      - HF_HOME=/hf_cache
-      - HF_TOKEN=${HF_TOKEN:-}
-      - EMBED_MODEL_NAME=${EMBED_MODEL_NAME:-intfloat/multilingual-e5-large}
-    command: >
-      sh -c "
-        if [ -f /hf_cache/.model_ready ]; then
-          echo 'Embedding model already cached, skipping download';
-          exit 0;
-        fi;
-        pip install --quiet 'huggingface_hub>=0.30' &&
-        (hf download ${EMBED_MODEL_NAME:-intfloat/multilingual-e5-large} ||
-         huggingface-cli download ${EMBED_MODEL_NAME:-intfloat/multilingual-e5-large}) &&
-        touch /hf_cache/.model_ready
       "
     restart: "no"
 
@@ -142,16 +114,11 @@ services:
     environment:
       - QDRANT_URL=http://qdrant:6333
       - NEO4J_URI=bolt://neo4j:7687
-      - HF_HOME=/root/.cache/huggingface
       - PHOENIX_ENABLED=1
       - PHOENIX_COLLECTOR_ENDPOINT=http://phoenix:6006
       - PHOENIX_PROJECT_NAME=${PHOENIX_PROJECT_NAME:-drug-llm}
-    volumes:
-      - hf_cache:/root/.cache/huggingface
     depends_on:
       storage-init:
-        condition: service_completed_successfully
-      hf-init:
         condition: service_completed_successfully
       qdrant:
         condition: service_started
@@ -205,18 +172,14 @@ services:
     environment:
       - QDRANT_URL=http://qdrant:6333
       - NEO4J_URI=bolt://neo4j:7687
-      - HF_HOME=/root/.cache/huggingface
       - PHOENIX_ENABLED=1
       - PHOENIX_COLLECTOR_ENDPOINT=http://phoenix:6006
       - EVAL_PHOENIX_PROJECT=drug-llm-eval
     volumes:
-      - hf_cache:/root/.cache/huggingface
       - ./eval/results:/app/eval/results
       - ./eval/golden.jsonl:/app/eval/golden.jsonl:ro
     depends_on:
       storage-init:
-        condition: service_completed_successfully
-      hf-init:
         condition: service_completed_successfully
       qdrant:
         condition: service_started
@@ -227,5 +190,4 @@ services:
     restart: "no"
 
 volumes:
-  hf_cache:
   phoenix_data:

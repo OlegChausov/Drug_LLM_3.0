@@ -1,14 +1,20 @@
 # LLM_app/observability.py
 
 """
-Phoenix / OpenTelemetry tracing для пайплайна.
+Phoenix / OpenTelemetry tracing и учёт токенов для пайплайна.
 
-Зачем отдельный модуль:
-    * приложение не должно зависеть от Phoenix, если он выключен;
-    * узлы графа (#1–#9) и вызовы LLM нужно инструментировать одинаково
-      и в приложении, и в eval-контейнере;
+Роль модуля:
+    * это «провод» от проекта к Phoenix: Phoenix — только приёмник и UI
+      трейсов, сам он ничего не видит и не оценивает. Пока не вызван
+      init_tracing() и узлы/LLM не создают спаны, контейнер Phoenix остаётся
+      пустым. Качество ответов считает eval/judge.py, а eval отправляет сюда же
+      свои спаны (проект drug-llm-eval) и использует collect_tokens();
     * без `PHOENIX_ENABLED=1` всё превращается в no-op, поэтому локальные
-      тесты и запуск без Phoenix работают как раньше.
+      тесты и запуск без Phoenix работают как раньше;
+    * приложение не должно зависеть от Phoenix: ошибки импорта/экспорта
+      проглатываются, телеметрия не ломает запросы;
+    * узлы графа (#1–#9), вызовы LLM и токены инструментируются одинаково
+      в приложении и в eval-контейнере.
 
 Что включает `PHOENIX_ENABLED=1`:
     * `phoenix.otel.register(...)` — OTLP-экспорт в Phoenix;
@@ -82,7 +88,12 @@ _TOKEN_COLLECTOR: ContextVar[TokenUsage | None] = ContextVar(
 
 @contextmanager
 def collect_tokens() -> Iterator[TokenUsage]:
-    """Собирать токены всех LLM-вызовов внутри блока (для eval-отчёта)."""
+    """Собирать токены всех LLM-вызовов внутри блока (для eval-отчёта).
+
+    У созданных LLM-моделей есть `UsageCallbackHandler`, поэтому
+    достаточно обернуть вызов графа/модели в `with collect_tokens() as usage`.
+    На метрики eval не влияет — только на сводку токенов и число вызовов.
+    """
     usage = TokenUsage()
     token = _TOKEN_COLLECTOR.set(usage)
     try:
@@ -101,7 +112,8 @@ class UsageCallbackHandler(BaseCallbackHandler):  # type: ignore[misc]
     """LangChain-callback: складывает prompt/eval count в активный сборщик.
 
     Модели создаются с этим обработчиком в `LLM_app/llm.py`. В обычном
-    приложении сборщик не активен, поэтому обработчик ничего не делает.
+    приложении сборщик (`collect_tokens`) не активен, поэтому обработчик
+    ничего не делает; токены для Phoenix пишет OpenInference.
     """
 
     def on_llm_end(self, response: Any, **kwargs: Any) -> None:  # noqa: ARG002
@@ -195,6 +207,10 @@ class _NoopSpan:
 
 def init_tracing(project_name: str | None = None) -> bool:
     """Включить экспорт трейсов в Phoenix. Идемпотентно.
+
+    Без этого вызова (или при `PHOENIX_ENABLED=0`) спаны не создаются и
+    Phoenix ничего не получает — контейнер остаётся пустым, хотя само
+    приложение продолжает работать.
 
     Возвращает True, если трейсинг активен. Ошибки импорта/подключения не
     пробрасываются: приложение должно стартовать и без Phoenix.

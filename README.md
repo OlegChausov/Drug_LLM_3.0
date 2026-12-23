@@ -6,8 +6,8 @@
 
 Drug LLM 3.0 is a continuation of **Drug LLM 2.0**. It is a RAG chat for
 questions about antidepressants: answers are built from
-**retrieved evidence**, not from the model's memory: vector fragments of drug
-leaflets (**Qdrant**) plus a typed knowledge graph of drug–ingredient–effect
+**retrieved evidence**, not from the model's memory: leaflet chunks selected
+by the LLM from a Qdrant catalog (**Qdrant**) plus a typed knowledge graph of drug–ingredient–effect
 relations (**Neo4j**). If the retrieved context is not enough, the assistant
 either says so or falls back to a web search with an explicit source block.
 
@@ -15,12 +15,11 @@ The LLM runs through an **OpenAI-compatible API** — OpenRouter with
 `nvidia/nemotron-3.5-super-vl:free` is the default setup (`LLM_NEMOTRON=True`).
 Groq and any custom OpenAI-compatible endpoint (for example DeepSeek) are
 supported as alternatives via `LLM_NEMOTRON=False` and the `LLM_PROVIDER`
-variables in `.env`, with no code changes. Embeddings stay local.
+variables in `.env`, with no code changes. RAG chunk selection also runs
+through the LLM, with no local embedding model.
 
-The project uses **three models**:
+The project uses **two models**:
 
-- `intfloat/multilingual-e5-large` — local RAG embeddings only: it turns
-  chunks and questions into vectors for Qdrant and does not generate text (CPU);
 - `nvidia/nemotron-3.5-super-vl:free` via OpenRouter — all LLM roles of chat
   and RAG: `main`, `extract`, `grader` (`#1 extract_query`, `#4 generate`,
   `#5 grade`, `#9 generate_web`);
@@ -40,8 +39,12 @@ The project uses **three models**:
   (`nvidia/nemotron-3.5-super-vl:free`) is the default for all chat and RAG
   roles (`#1 extract`, `#4 generate`, `#5 grade`, `#9 web`, `LLM_NEMOTRON=True`);
   Groq and a custom endpoint (e.g. DeepSeek) are supported as alternatives.
-  Switching is a single flag or `LLM_PROVIDER` in `.env`; RAG embeddings
-  (`intfloat/multilingual-e5-large`) remain local.
+  Switching is a single flag or `LLM_PROVIDER` in `.env`.
+- **No local embedding model.** RAG search (`#2`) no longer uses
+  `torch`/`sentence-transformers`: Nemotron receives a compact catalog of
+  Qdrant chunks (id, document/section, text preview) and returns the ids of the
+  relevant fragments. The vector branch and the graph branch still run in
+  parallel and are deduplicated by Qdrant point id.
 - **MCP server for third-party clients.** The FastAPI app exposes a standard
   Streamable HTTP MCP endpoint at `/mcp` with two tools: `rag_search`
   (retrieved context as text) and `ask_assistant` (full pipeline answer). Any
@@ -70,14 +73,14 @@ The project uses **three models**:
   the draft against the same chunks the generator saw and returns `ok`,
   `incomplete`, or `hallucination`.
 - **Dynamic RAG scenarios.** The route depends on the question and the
-  verdict: vector + graph, graph-only, web fallback, or a safe refusal.
+  verdict: LLM search + graph, graph-only, web fallback, or a safe refusal.
   There is no single fixed chain anymore.
 
 ---
 
 ## Features
 
-- **Hybrid RAG** — vector search over leaflet chunks + graph traversal over
+- **Hybrid RAG** — LLM-guided search over a catalog of leaflet chunks + graph traversal over
   typed relations (`TREATS`, `CAUSES`, `INTERACTS_WITH`, `CONTAINS`).
 - **Grounded answers** — every answer is generated from retrieved chunks;
   the grader (`#5`) checks the draft for hallucinations and incomplete coverage.
@@ -90,13 +93,13 @@ The project uses **three models**:
   graded) streams tokens into the browser as they arrive; other answers are
   sent in word-safe chunks. While the model is thinking, a horizontal
   pendulum indicator is shown.
-- **Hybrid deployment** — Qdrant, Neo4j and embeddings run locally; only LLM
-  requests leave the host and go to the configured API provider.
+- **Hybrid deployment** — Qdrant and Neo4j run locally; only LLM API
+  requests leave the host, and there is no local embedding model to download.
 - **MCP server for third-party clients** — Streamable HTTP endpoint at `/mcp`
   with `rag_search` and `ask_assistant`, compatible with external MCP clients.
 - **Evaluation and tracing** — golden dataset, LLM-as-judge, code metrics and
   Phoenix tracing of every pipeline turn.
-- **Docker bootstrap** — the graph and vector databases are downloaded
+- **Docker bootstrap** — the graph and chunk databases are downloaded
   automatically from Hugging Face on first start.
 
 ---
@@ -109,9 +112,8 @@ The project uses **three models**:
 | Eval judge | Google AI Studio / `gemini-3.5-flash-lite` | faithfulness, relevance, completeness (≤3 requests/min) |
 | Orchestration | [LangGraph](https://langchain-ai.github.io/langgraph/) | the `#0–#10` turn graph |
 | LLM client | `langchain-openai` | prompts, JSON mode, streaming |
-| Vector search | [Qdrant](https://qdrant.tech) | leaflet chunks and embeddings |
+| Chunk search | [Qdrant](https://qdrant.tech) | leaflet chunks and metadata selected by the LLM |
 | Knowledge graph | [Neo4j](https://neo4j.com) | typed drug relations |
-| Embeddings | `intfloat/multilingual-e5-large` (local, CPU) | RAG embeddings only: indexing and queries |
 | Backend | [FastAPI](https://fastapi.tiangolo.com) | HTTP/WebSocket, UI, streaming |
 | Frontend | Jinja2 + vanilla JS + `marked` | chat and embeddable widget |
 
@@ -179,7 +181,7 @@ description is in [`New circuit langgraph.md`](New%20circuit%20langgraph.md).
 ### MCP server
 
 The MCP server is mounted into the same FastAPI process at `/mcp`
-(Streamable HTTP), so it shares the embedding model and the LLM slots with the
+(Streamable HTTP), so it shares the LLM slots and request limits with the
 chat. Two tools are exposed:
 
 - `rag_search` — the same context that would be sent to the LLM, but as ready
@@ -346,11 +348,6 @@ If the client cannot connect:
 ![Graph: cluster view](assets/images/graph3.png)
 ![Graph: Neo4j Browser nodes and relationships](assets/images/graph4.png)
 
-### Vector search
-
-![Vector clusters by drug](assets/images/vector.png)
-![Vector clusters by section](assets/images/vector1.png)
-
 ---
 
 ## Requirements
@@ -359,7 +356,7 @@ If the client cannot connect:
 - API keys: `OPENROUTER_API_KEY` for the default OpenRouter / Nemotron setup;
   `EVAL_JUDGE_API_KEY` for the Gemini eval judge (optional with `--no-judge`)
 - RAM: 8 GB minimum, 16 GB recommended
-- Disk: ~2 GB for databases + ~2 GB for the embedding model cache
+- Disk: ~2 GB for databases (no local embedding model cache)
 - Free ports: `80` (nginx in the `full` profile), `8000`, `6333`, `6334`, `7474`, `7687`
 
 ---
@@ -419,8 +416,7 @@ pip install -r requirements.txt
 uvicorn LLM_app.main:app --host 127.0.0.1 --port 8000
 ```
 
-The first request downloads the embedding model (~2 GB) into the Hugging Face
-cache. This is expected.
+No local model is downloaded: RAG chunk selection and answers use the LLM API.
 
 ### 5. Open
 
@@ -436,10 +432,8 @@ docker compose --profile full up -d --build
 ```
 
 The container receives the same `.env` as the host; Qdrant and Neo4j addresses
-are overridden to the Compose service names automatically. On the first run of
-the `full` or `eval` profile, the `hf-init` service downloads the embedding
-model (~2 GB) into the `hf_cache` volume once: RAG opens it with
-`local_files_only=True`, so an empty cache would fail in Docker.
+are overridden to the Compose service names automatically. There is no model
+download step: RAG uses the LLM API for both chunk selection and answers.
 
 The `full` profile also starts `nginx` — a reverse proxy in front of the app
 (`nginx/nginx.conf`). It listens on `NGINX_PORT` (default `80`) bound to
@@ -575,10 +569,9 @@ The main variables are documented in `.env.example`. The most important ones:
 | `LLM_API_FORCE_IPV4` | `1` | force IPv4 for API HTTP transport (avoids IPv6 timeout under VPN) |
 | `LLM_MAX_CONCURRENT` | `2` | how many LLM calls may run at once |
 | `LLM_REQUESTS_CONCURRENT` | `4` | how many whole requests are served at once |
-| `QDRANT_URL` / `QDRANT_COLLECTION` | `http://127.0.0.1:6333` / `drugs` | vector database |
+| `QDRANT_URL` / `QDRANT_COLLECTION` | `http://127.0.0.1:6333` / `drugs` | chunk catalog database |
 | `NEO4J_URI` / `NEO4J_USER` / `NEO4J_PASSWORD` | `bolt://127.0.0.1:7687` / `neo4j` / — | graph database |
-| `EMBED_MODEL_NAME` | `intfloat/multilingual-e5-large` | local embedding model |
-| `TOP_K_CHUNKS` | `6` | vector fragments per question |
+| `TOP_K_CHUNKS` | `6` | LLM-selected Qdrant chunks per question |
 | `MAX_GRAPH_EDGES` | `40` | cap on graph relations in the prompt |
 | `TAVILY_API_KEY` | empty | web search for the fallback branch |
 | `HF_REPO_ID` | `OlegChausov/drug-llm-storage` | dataset with the databases |
@@ -586,11 +579,10 @@ The main variables are documented in `.env.example`. The most important ones:
 
 ### Models and LLM provider
 
-The project uses three models:
+The project uses two models:
 
 | Model | Where it runs | Role |
 |---|---|---|
-| `intfloat/multilingual-e5-large` | local, CPU | RAG embeddings only: queries and indexing (not an LLM) |
 | `nvidia/nemotron-3.5-super-vl:free` | OpenRouter (`OPENROUTER_*`), OpenAI-compatible API | all chat and RAG LLM roles (`main`, `extract`, `grader`): `#1 extract`, `#4 generate`, `#5 grade`, `#9 web` |
 | `gemini-3.5-flash-lite` | Google AI Studio (`EVAL_JUDGE_*`) | eval judge of a different family, 3 requests/min |
 
@@ -623,8 +615,8 @@ DeepSeek: switching provider is a three-line change. For `groq` the key comes
 from `GROQ_API_KEY`
 (<https://console.groq.com/keys>) and the model from `GROQ_MODEL`. For
 `openrouter` use `OPENROUTER_API_KEY` (or `openrouter_api_key`) and
-`OPENROUTER_MODEL`. RAG embeddings stay local, and `rag.py`, the graph and the
-prompts are unchanged. If the model does not accept `response_format=json_object`,
+`OPENROUTER_MODEL`. RAG chunk selection uses the active LLM, and `rag.py`, the
+graph and the prompts are unchanged. If the model does not accept `response_format=json_object`,
 set `LLM_API_JSON_MODE=0`. An explicit `python -m eval --generator-model ...`
 wins over `LLM_NEMOTRON`.
 
@@ -697,10 +689,9 @@ static/                # CSS, JS, logo
 assets/images/         # screenshots and the architecture image
 docs/eval/             # reference eval run: report and summary
 tests/                 # unittest: eval code metrics and judge answer parsing
-.github/workflows/     # CI (tests + image build) and GHCR publishing
 nginx/nginx.conf       # reverse proxy in front of the app (full profile)
 Dockerfile
-docker-compose.yml     # storage-init + hf-init + qdrant + neo4j + phoenix (+ app/nginx/eval profiles)
+docker-compose.yml     # storage-init + qdrant + neo4j + phoenix (+ app/nginx/eval profiles)
 requirements.txt
 ```
 
@@ -715,7 +706,7 @@ requirements.txt
 | `storage-init` exited with an error | no internet or HF rate limit — set `HF_TOKEN`, then `docker compose run --rm storage-init` |
 | `app` cannot start, `neo4j` unhealthy | wrong password or an older Neo4j image than the data format — check `NEO4J_VERSION` |
 | `API error` / 401 / 429 | check the active provider variables (`LLM_API_KEY` or `OPENROUTER_API_KEY` / `GROQ_API_KEY`, model id, quota) |
-| Slow first answer | the embedding model (~2 GB) is being downloaded |
+| Slow first answer | the first call loads the Qdrant chunk catalog and warms up the LLM API; later turns are faster |
 | Port already in use | change `PHOENIX_PORT`, `QDRANT_HTTP_PORT`, `NEO4J_HTTP_PORT`, etc. in `.env` |
 | Web answers without a pharmacy list | the page did not contain a list; the assistant returns a source link instead of inventing addresses |
 
@@ -747,12 +738,10 @@ LLM работает через **OpenAI-совместимый API** — по �
 `nvidia/nemotron-3.5-super-vl:free` (`LLM_NEMOTRON=True`). Альтернативы —
 Groq и любой кастомный OpenAI-совместимый endpoint (например DeepSeek) через
 `LLM_NEMOTRON=False` и переменные `LLM_PROVIDER` в `.env`, без правок кода.
-Эмбеддинги считаются локально.
+Отбор RAG-чанков тоже идёт через LLM, локальной модели эмбеддингов нет.
 
-В проекте используются **три модели**:
+В проекте используются **две модели**:
 
-- `intfloat/multilingual-e5-large` — только локальные эмбеддинги RAG: кодирует
-  чанки и вопросы в векторы для Qdrant, текст не генерирует (CPU);
 - `nvidia/nemotron-3.5-super-vl:free` через OpenRouter — все роли LLM чата и
   RAG: `main`, `extract`, `grader` (`#1 extract_query`, `#4 generate`,
   `#5 grade`, `#9 generate_web`);
@@ -772,8 +761,12 @@ Groq и любой кастомный OpenAI-совместимый endpoint (н
   OpenRouter + Nemotron (`nvidia/nemotron-3.5-super-vl:free`, `LLM_NEMOTRON=True`,
   шаги `#1 extract`, `#4 generate`, `#5 grade`, `#9 web`); альтернативы —
   Groq и кастомный endpoint (например DeepSeek). Переключение — один флаг или
-  `LLM_PROVIDER` в `.env`; эмбеддинги RAG (`intfloat/multilingual-e5-large`)
-  остаются локальными.
+  `LLM_PROVIDER` в `.env`.
+- **Без локальной модели эмбеддингов.** Поиск RAG (`#2`) больше не использует
+  `torch`/`sentence-transformers`: Nemotron получает компактный каталог чанков
+  Qdrant (id, документ/раздел, начало текста) и возвращает id нужных
+  фрагментов. Ветки поиска и графа по-прежнему идут параллельно и
+  дедуплицируются по id точки Qdrant.
 - **MCP-сервер для сторонних клиентов.** Приложение FastAPI отдаёт
   стандартный Streamable HTTP MCP endpoint `/mcp` с двумя инструментами:
   `rag_search` (найденный контекст текстом) и `ask_assistant` (полный ответ
@@ -802,14 +795,14 @@ Groq и любой кастомный OpenAI-совместимый endpoint (н
   черновик с теми же чанками, которые видел генератор, и выносит вердикт
   `ok`, `incomplete` или `hallucination`.
 - **Динамические сценарии RAG.** Маршрут зависит от вопроса и вердикта:
-  вектор + граф, только граф, веб-fallback или безопасный отказ. Одной
+  LLM-поиск + граф, только граф, веб-fallback или безопасный отказ. Одной
   фиксированной цепочки больше нет.
 
 ---
 
 ## Возможности
 
-- **Гибридный RAG** — векторный поиск по чанкам инструкций и обход графа по
+- **Гибридный RAG** — LLM-поиск по каталогу чанков инструкций и обход графа по
   типизированным связям (`TREATS`, `CAUSES`, `INTERACTS_WITH`, `CONTAINS`).
 - **Ответы по источникам** — генерация идёт по найденным чанкам, а градер
   (`#5`) проверяет черновик на галлюцинации и неполноту.
@@ -822,14 +815,15 @@ Groq и любой кастомный OpenAI-совместимый endpoint (н
   она не проходит градер) стримит токены в браузер по мере генерации;
   остальные ответы отправляются кусками по словам. Пока модель думает,
   показывается горизонтальный спиннер-маятник.
-- **Гибридный запуск** — Qdrant, Neo4j и эмбеддинги работают локально; наружу
-  уходят только запросы к выбранному API-провайдеру LLM.
+- **Гибридный запуск** — Qdrant и Neo4j работают локально; наружу уходят
+  только запросы к выбранному API-провайдеру LLM, локальной модели эмбеддингов
+  нет.
 - **MCP-сервер для сторонних клиентов** — Streamable HTTP endpoint `/mcp` с
   инструментами `rag_search` и `ask_assistant`, совместимый с внешними
   MCP-клиентами.
 - **Eval и трейсинг** — golden-набор, LLM-судья, код-метрики и трейсы
   Phoenix на каждом ходе пайплайна.
-- **Docker-запуск** — граф и векторная база автоматически скачиваются с
+- **Docker-запуск** — граф и база чанков автоматически скачиваются с
   Hugging Face при первом старте.
 
 ---
@@ -842,9 +836,8 @@ Groq и любой кастомный OpenAI-совместимый endpoint (н
 | Судья eval | Google AI Studio / `gemini-3.5-flash-lite` | faithfulness, relevance, completeness (≤3 запроса/мин) |
 | Оркестрация | [LangGraph](https://langchain-ai.github.io/langgraph/) | граф хода `#0–#10` |
 | Клиент LLM | `langchain-openai` | промпты, JSON-режим, стриминг |
-| Векторный поиск | [Qdrant](https://qdrant.tech) | чанки инструкций и эмбеддинги |
+| Поиск по чанкам | [Qdrant](https://qdrant.tech) | чанки инструкций и метаданные, выбор — через LLM |
 | Граф знаний | [Neo4j](https://neo4j.com) | типизированные связи препаратов |
-| Эмбеддинги | `intfloat/multilingual-e5-large` (локально, CPU) | только эмбеддинги RAG: индексация и запросы |
 | Backend | [FastAPI](https://fastapi.tiangolo.com) | HTTP/WebSocket, UI, стриминг |
 | Frontend | Jinja2 + vanilla JS + `marked` | чат и встраиваемый виджет |
 
@@ -912,7 +905,7 @@ flowchart TD
 ### MCP-сервер
 
 MCP-сервер смонтирован в тот же процесс FastAPI по пути `/mcp`
-(Streamable HTTP), поэтому делит с чатом модель эмбеддингов и слоты LLM.
+(Streamable HTTP), поэтому делит с чатом слоты и лимиты LLM.
 Доступны две тулзы:
 
 - `rag_search` — тот же контекст, что ушёл бы в LLM, но в виде готового
@@ -1081,11 +1074,6 @@ UI для удалённых MCP — выберите «Streamable HTTP», вс�
 ![Граф: кластер](assets/images/graph3.png)
 ![Граф: Neo4j Browser — узлы и связи](assets/images/graph4.png)
 
-### Векторный поиск
-
-![Кластеры по препаратам](assets/images/vector.png)
-![Кластеры по разделам](assets/images/vector1.png)
-
 ---
 
 ## Требования
@@ -1094,7 +1082,7 @@ UI для удалённых MCP — выберите «Streamable HTTP», вс�
 - Ключи API: `OPENROUTER_API_KEY` для дефолтной схемы OpenRouter / Nemotron;
   `EVAL_JUDGE_API_KEY` для судьи eval Gemini (опционально при `--no-judge`)
 - RAM: минимум 8 ГБ, рекомендуется 16 ГБ
-- Диск: ~2 ГБ под базы + ~2 ГБ под кэш модели эмбеддингов
+- Диск: ~2 ГБ под базы (кэша модели эмбеддингов нет)
 - Свободные порты: `80` (nginx в профиле `full`), `8000`, `6333`, `6334`, `7474`, `7687`
 
 ---
@@ -1154,8 +1142,7 @@ pip install -r requirements.txt
 uvicorn LLM_app.main:app --host 127.0.0.1 --port 8000
 ```
 
-При первом запросе скачается модель эмбеддингов (~2 ГБ) в кэш Hugging Face.
-Это ожидаемо.
+Локальная модель не скачивается: отбор RAG-чанков и ответы идут через LLM API.
 
 ### 5. Открыть
 
@@ -1171,10 +1158,8 @@ docker compose --profile full up -d --build
 ```
 
 Контейнер получает тот же `.env`, что и хост; адреса Qdrant и Neo4j
-переопределяются на имена сервисов Compose автоматически. При первом запуске
-профилей `full` или `eval` сервис `hf-init` один раз скачивает модель
-эмбеддингов (~2 ГБ) в volume `hf_cache`: RAG открывает её с
-`local_files_only=True` и без кэша упал бы в контейнере.
+переопределяются на имена сервисов Compose автоматически. Шага скачивания
+модели нет: и отбор чанков RAG, и ответы идут через LLM API.
 
 Профиль `full` поднимает ещё и `nginx` — reverse proxy перед приложением
 (`nginx/nginx.conf`). Он слушает `NGINX_PORT` (по умолчанию `80`) на адресе
@@ -1313,10 +1298,9 @@ python -m unittest discover -s tests  # тесты метрик, без сети
 | `LLM_API_FORCE_IPV4` | `1` | IPv4-транспорт для API (убирает IPv6-таймаут под VPN) |
 | `LLM_MAX_CONCURRENT` | `2` | сколько LLM-вызовов идёт одновременно |
 | `LLM_REQUESTS_CONCURRENT` | `4` | сколько запросов обслуживается целиком одновременно |
-| `QDRANT_URL` / `QDRANT_COLLECTION` | `http://127.0.0.1:6333` / `drugs` | векторная база |
+| `QDRANT_URL` / `QDRANT_COLLECTION` | `http://127.0.0.1:6333` / `drugs` | база каталога чанков |
 | `NEO4J_URI` / `NEO4J_USER` / `NEO4J_PASSWORD` | `bolt://127.0.0.1:7687` / `neo4j` / — | графовая база |
-| `EMBED_MODEL_NAME` | `intfloat/multilingual-e5-large` | локальная модель эмбеддингов |
-| `TOP_K_CHUNKS` | `6` | сколько векторных фрагментов брать на вопрос |
+| `TOP_K_CHUNKS` | `6` | сколько чанков Qdrant выбирает LLM на вопрос |
 | `MAX_GRAPH_EDGES` | `40` | потолок связей графа в промпте |
 | `TAVILY_API_KEY` | пусто | веб-поиск для fallback-ветки |
 | `HF_REPO_ID` | `OlegChausov/drug-llm-storage` | датасет с базами |
@@ -1324,11 +1308,10 @@ python -m unittest discover -s tests  # тесты метрик, без сети
 
 ### Модели и провайдер LLM
 
-В проекте используются три модели:
+В проекте используются две модели:
 
 | Модель | Где работает | Роль |
 |---|---|---|
-| `intfloat/multilingual-e5-large` | локально, CPU | только эмбеддинги RAG: запросы и индексация (не LLM) |
 | `nvidia/nemotron-3.5-super-vl:free` | OpenRouter (`OPENROUTER_*`), OpenAI-совместимый API | все роли LLM чата и RAG (`main`, `extract`, `grader`): `#1 extract`, `#4 generate`, `#5 grade`, `#9 web` |
 | `gemini-3.5-flash-lite` | Google AI Studio (`EVAL_JUDGE_*`) | судья eval другого семейства, 3 запроса/мин |
 
@@ -1362,7 +1345,7 @@ LLM_PROVIDER=custom      # или openrouter, groq
 трёх строк. Для `groq` ключ берётся из
 `GROQ_API_KEY` (<https://console.groq.com/keys>), модель — из `GROQ_MODEL`.
 Для `openrouter` — `OPENROUTER_API_KEY` (или `openrouter_api_key`) и
-`OPENROUTER_MODEL`. RAG-эмбеддинги остаются локальными, `rag.py`, граф и
+`OPENROUTER_MODEL`. Отбор RAG-чанков идёт через активную LLM, `rag.py`, граф и
 промпты не меняются. Если модель не принимает `response_format=json_object`,
 поставьте `LLM_API_JSON_MODE=0`. Явный
 `python -m eval --generator-model ...` важнее `LLM_NEMOTRON`.
@@ -1435,10 +1418,9 @@ static/                # CSS, JS, логотип
 assets/images/         # скриншоты и схема архитектуры
 docs/eval/             # эталонный прогон eval: отчёт и summary
 tests/                 # unittest: код-метрики eval и разбор ответа судьи
-.github/workflows/     # CI (тесты + сборка образов) и публикация в GHCR
 nginx/nginx.conf       # reverse proxy перед приложением (профиль full)
 Dockerfile
-docker-compose.yml     # storage-init + hf-init + qdrant + neo4j + phoenix (+ профили app/nginx/eval)
+docker-compose.yml     # storage-init + qdrant + neo4j + phoenix (+ профили app/nginx/eval)
 requirements.txt
 ```
 
@@ -1453,7 +1435,7 @@ requirements.txt
 | `storage-init` завершился с ошибкой | нет интернета или лимит HF — задайте `HF_TOKEN`, затем `docker compose run --rm storage-init` |
 | `app` не стартует, `neo4j` unhealthy | неверный пароль или образ Neo4j старее формата данных — проверьте `NEO4J_VERSION` |
 | `API error` / 401 / 429 | проверьте переменные активного провайдера (`LLM_API_KEY` или `OPENROUTER_API_KEY` / `GROQ_API_KEY`, id модели, квоты) |
-| Первый ответ долгий | скачивается модель эмбеддингов (~2 ГБ) |
+| Первый ответ долгий | первый вызов загружает каталог чанков Qdrant и прогревает LLM API; дальше быстрее |
 | Порт занят | измените `PHOENIX_PORT`, `QDRANT_HTTP_PORT`, `NEO4J_HTTP_PORT` и т.п. в `.env` |
 | Веб-ответ без списка аптек | на странице не было списка; ассистент вернёт ссылку, а не выдуманные адреса |
 
