@@ -563,6 +563,7 @@ The main variables are documented in `.env.example`. The most important ones:
 | `LLM_API_BASE_URL` / `LLM_API_KEY` | — | endpoint and key when `LLM_NEMOTRON=False` + `LLM_PROVIDER=custom` (e.g. DeepSeek) |
 | `LLM_MODEL` | `deepseek-v4-pro` | model for all roles when `custom`; `extract`/`grader` inherit it (`LLM_MODEL_EXTRACT` / `LLM_MODEL_GRADER` are optional overrides) |
 | `OPENROUTER_MODEL` | `nvidia/nemotron-3.5-super-vl:free` | API model for the default Nemotron setup and `LLM_PROVIDER=openrouter` |
+| `OPENROUTER_EXTRA_BODY` | `{"reasoning": {"enabled": false}}` | extra OpenRouter request body; disables Nemotron reasoning for all roles (`main`, `extract`, `grader`) so answers are faster |
 | `GROQ_MODEL` | `llama-3.3-70b-versatile` | API model when `LLM_PROVIDER=groq` |
 | `LLM_API_PREDICT_MULTIPLIER` | `6` | multiplies the fallback token limit: reasoning models spend it on thinking |
 | `LLM_API_MAX_TOKENS` / `_EXTRACT` / `_GRADER` | `2048` / `1024` / `512` | explicit per-role token limits for `custom` (override the multiplier) |
@@ -597,7 +598,11 @@ All chat and RAG LLM roles (`main`, `extract`, `grader`) use one
 OpenAI-compatible API. By default `LLM_NEMOTRON=True`: the provider and all
 role models are forced to OpenRouter with `LLM_NEMOTRON_MODEL`
 (`nvidia/nemotron-3.5-super-vl:free`), the endpoint and key come from
-`OPENROUTER_*`, and `LLM_API_EXTRA_BODY*` fields are ignored.
+`OPENROUTER_*`, and `LLM_API_EXTRA_BODY*` fields are ignored. Reasoning is
+disabled for all Nemotron roles via
+`OPENROUTER_EXTRA_BODY={"reasoning": {"enabled": false}}`: a live turn no
+longer spends 6–12 seconds per call on hidden thinking, so answers arrive in a
+few seconds. A per-role override can be set with `OPENROUTER_EXTRA_BODY_<ROLE>`.
 `LLM_NEMOTRON=False` returns to the normal `LLM_PROVIDER` setup:
 
 ```env
@@ -1296,6 +1301,7 @@ python -m unittest discover -s tests  # тесты метрик, без сети
 | `LLM_API_BASE_URL` / `LLM_API_KEY` | — | endpoint и ключ при `LLM_NEMOTRON=False` + `LLM_PROVIDER=custom` (например DeepSeek) |
 | `LLM_MODEL` | `deepseek-v4-pro` | модель на все роли при `custom`; `extract`/`grader` наследуют её (`LLM_MODEL_EXTRACT` / `LLM_MODEL_GRADER` — необязательные переопределения) |
 | `OPENROUTER_MODEL` | `nvidia/nemotron-3.5-super-vl:free` | модель API для дефолтной схемы Nemotron и `LLM_PROVIDER=openrouter` |
+| `OPENROUTER_EXTRA_BODY` | `{"reasoning": {"enabled": false}}` | доп. тело запроса OpenRouter; отключает reasoning Nemotron для всех ролей (`main`, `extract`, `grader`), чтобы ответы были быстрее |
 | `GROQ_MODEL` | `llama-3.3-70b-versatile` | модель API при `LLM_PROVIDER=groq` |
 | `LLM_API_PREDICT_MULTIPLIER` | `6` | множитель лимита токенов по умолчанию: reasoning-модели тратят его на «размышления» |
 | `LLM_API_MAX_TOKENS` / `_EXTRACT` / `_GRADER` | `2048` / `1024` / `512` | явный лимит токенов на роль при `custom` (перекрывает множитель) |
@@ -1330,7 +1336,12 @@ python -m unittest discover -s tests  # тесты метрик, без сети
 OpenAI-совместимый API. По умолчанию `LLM_NEMOTRON=True`: провайдер и модели
 всех ролей принудительно переводятся на OpenRouter с `LLM_NEMOTRON_MODEL`
 (`nvidia/nemotron-3.5-super-vl:free`), адрес и ключ берутся из
-`OPENROUTER_*`, а поля `LLM_API_EXTRA_BODY*` игнорируются.
+`OPENROUTER_*`, а поля `LLM_API_EXTRA_BODY*` игнорируются. Reasoning отключён
+для всех ролей Nemotron через
+`OPENROUTER_EXTRA_BODY={"reasoning": {"enabled": false}}`: живой ход больше не
+тратит 6–12 секунд на скрытые «размышления» на каждом вызове, ответ приходит
+за несколько секунд. Для отдельной роли можно задать переопределение
+`OPENROUTER_EXTRA_BODY_<ROLE>`.
 `LLM_NEMOTRON=False` возвращает обычную схему `LLM_PROVIDER`:
 
 ```env
