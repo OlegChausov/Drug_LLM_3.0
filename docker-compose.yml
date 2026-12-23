@@ -72,8 +72,8 @@ services:
 
   # Phoenix — трейсы, датасеты и eval-результаты. Работает всегда: даже если
   # eval не запускали, приложение шлёт сюда спаны (PHOENIX_ENABLED=1).
-  # UI: http://127.0.0.1:6006. Порт только на localhost, auth выключена
-  # (PHOENIX_ENABLE_AUTH=false) — публично выставлять нельзя.
+  # UI: http://127.0.0.1:6006. Порт только на localhost; авторизация включена
+  # (PHOENIX_ENABLE_AUTH=true), логин/пароль и PHOENIX_SECRET — в .env.
   phoenix:
     image: arizephoenix/phoenix:${PHOENIX_VERSION:-22.2.0}
     container_name: phoenix
@@ -81,10 +81,14 @@ services:
       - "127.0.0.1:${PHOENIX_PORT:-6006}:6006"
     environment:
       - PHOENIX_WORKING_DIR=/data
-      # Phoenix 21+ включает авторизацию в Docker (PHOENIX_HOST=::). Нам она
-      # не нужна: порт опубликован только на 127.0.0.1 и это локальный UI.
-      # Если когда-нибудь выставите Phoenix в сеть — включите auth обратно.
-      - PHOENIX_ENABLE_AUTH=${PHOENIX_ENABLE_AUTH:-false}
+      # Авторизация Phoenix: встроенный администратор admin@localhost,
+      # начальный пароль — PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD из .env.
+      - PHOENIX_ENABLE_AUTH=${PHOENIX_ENABLE_AUTH:-true}
+      - PHOENIX_SECRET=${PHOENIX_SECRET:?PHOENIX_SECRET must be set in .env}
+      - PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD=${PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD:?PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD must be set in .env}
+      # Тот же Bearer-секрет, что PHOENIX_API_KEY у app/eval: иначе OTLP-приём
+      # трейсов при включённой авторизации ответит 401.
+      - PHOENIX_ADMIN_SECRET=${PHOENIX_API_KEY:?PHOENIX_API_KEY must be set in .env}
     volumes:
       - phoenix_data:/data
     healthcheck:

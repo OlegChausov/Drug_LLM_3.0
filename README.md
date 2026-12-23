@@ -446,9 +446,12 @@ itself stays on `127.0.0.1:8000`; through nginx open <http://127.0.0.1/ui_lg>.
 
 Phoenix collects traces for every turn: the question, nodes #1–#9, grader
 verdict, search query, chunks and LLM tokens. UI: <http://127.0.0.1:6006>.
-The port is published on localhost only. Phoenix 21+ enables authentication in
-Docker by default; locally it is disabled (`PHOENIX_ENABLE_AUTH=false`) because
-the UI is not exposed to the network.
+The port is published on localhost only. Phoenix authentication is enabled
+(`PHOENIX_ENABLE_AUTH=true`): sign in as `admin@localhost` with the password
+from `PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD`; `PHOENIX_SECRET` protects JWT
+signing and stored credentials. Both are generated locally in `.env` and are
+not committed. The app and eval export traces with `PHOENIX_API_KEY` (compose
+passes the same value to Phoenix as `PHOENIX_ADMIN_SECRET`).
 
 Eval is a manual one-shot container (there is no scheduler):
 
@@ -1173,9 +1176,13 @@ WebSocket upgrade, без буферизации ответа и с длинны
 
 Phoenix собирает трейсы всех ходов: вопрос, узлы #1–#9, вердикт градера,
 поисковый запрос, чанки и токены LLM. UI: <http://127.0.0.1:6006>.
-Порт опубликован только на localhost. Phoenix 21+ в Docker включает
-авторизацию по умолчанию; локально она выключена (`PHOENIX_ENABLE_AUTH=false`),
-потому что UI не выставляется в сеть.
+Порт опубликован только на localhost. Авторизация Phoenix включена
+(`PHOENIX_ENABLE_AUTH=true`): вход — `admin@localhost` с паролем из
+`PHOENIX_DEFAULT_ADMIN_INITIAL_PASSWORD`; `PHOENIX_SECRET` используется для
+подписи JWT и шифрования сохранённых креденшелов. Оба значения генерируются
+локально в `.env` и не коммитятся. Приложение и eval отправляют трейсы с
+`PHOENIX_API_KEY` (compose передаёт то же значение Phoenix как
+`PHOENIX_ADMIN_SECRET`).
 
 Eval запускается вручную отдельным одноразовым контейнером (планировщика нет):
 
