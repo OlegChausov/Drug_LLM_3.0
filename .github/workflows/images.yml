@@ -1,0 +1,34 @@
+name: Images
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push app
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          image="ghcr.io/${owner}/drug-llm-app"
+          docker build -f Dockerfile -t "${image}:sha-${GITHUB_SHA}" -t "${image}:latest" .
+          docker push "${image}:sha-${GITHUB_SHA}"
+          docker push "${image}:latest"
+      - name: Build and push eval
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          image="ghcr.io/${owner}/drug-llm-eval"
+          docker build -f Dockerfile.eval -t "${image}:sha-${GITHUB_SHA}" -t "${image}:latest" .
+          docker push "${image}:sha-${GITHUB_SHA}"
+          docker push "${image}:latest"

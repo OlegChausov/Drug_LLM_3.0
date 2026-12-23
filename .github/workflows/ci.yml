@@ -1,0 +1,36 @@
+# CI: проверяем код и датасет на каждый push в main.
+# Docker-образы здесь не собираем — их собирает и пушит images.yml.
+name: CI
+
+on:
+  push:
+    branches: [main]
+
+# GITHUB_TOKEN может только читать репозиторий (ничего не публикуем).
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # Свежая одноразовая Ubuntu-машина на каждый запуск.
+    runs-on: ubuntu-latest
+    steps:
+      # Клонируем репозиторий в рабочую папку раннера.
+      - uses: actions/checkout@v4
+
+      # Ставим Python 3.12 — тот же минор, что в Dockerfile.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Зависимости приложения (сеть только до PyPI, секреты не нужны).
+      - run: pip install -r requirements.txt
+
+      # Компилируем .py в байткод, не исполняя код: ловим синтаксис.
+      - run: python -m compileall -q LLM_app eval tests
+
+      # Unit-тесты из tests/ (сейчас — метрики eval, без LLM и баз).
+      - run: python -m unittest discover -s tests -v
+
+      # Проверяем golden.jsonl и сразу выходим до LLM/Phoenix/Qdrant.
+      - run: python -m eval --validate-only
